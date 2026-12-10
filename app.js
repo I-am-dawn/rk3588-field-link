@@ -4,77 +4,75 @@ import { PhoneInstall } from './install.js';
 
 const $ = id => document.getElementById(id);
 const primary = $('primary-action');
-const secondary = $('secondary-action');
+const find = $('secondary-action');
+const picker = $('device-select');
 const card = document.querySelector('.connection-card');
-const secure = window.isSecureContext;
-const supported = secure && Boolean(navigator.bluetooth?.requestDevice);
+const supported = window.isSecureContext && Boolean(navigator.bluetooth?.requestDevice);
 
-const labels = {
-  idle: ['等待连接', '未连接', '选择蓝牙设备'],
-  choosing: ['选择你的开发板', '选择中', '等待选择…'],
-  selected: ['准备连接', '待确认', '连接此设备'],
-  connecting: ['正在连接', '连接中', '正在连接…'],
-  connected: ['蓝牙已连接', '已连接', '断开连接'],
-  disconnected: ['连接已断开', '未连接', '重新连接'],
-  retiring: ['正在结束连接', '请稍候', '正在结束…'],
-  suspended: ['连接待确认', '后台暂停', '返回前台后检查'],
-  error: ['暂时未能连接', '未连接', '重试连接'],
-};
+const titles = { idle:'未连接', choosing:'正在选择设备', selected:'未连接',
+  connecting:'正在连接', connected:'已连接', disconnected:'未连接',
+  retiring:'正在结束连接', suspended:'连接待确认', error:'连接失败' };
 
 function render(state) {
-  const [title, badge, action] = labels[state.phase];
   card.dataset.phase = state.phase;
-  $('connection-title').textContent = title;
-  $('status-tag').lastElementChild.textContent = badge;
-  $('connection-message').textContent = state.message;
-  $('device-name').textContent = state.deviceName || '尚未选择';
-  $('primary-label').textContent = state.phase === 'error' && !state.deviceName ? '选择蓝牙设备' : action;
-  primary.disabled = !supported || ['choosing', 'connecting', 'retiring', 'suspended'].includes(state.phase);
-  secondary.hidden = !state.deviceName || ['choosing', 'connecting', 'connected', 'retiring', 'suspended'].includes(state.phase);
-  $('scope-note').textContent = state.deviceName
-    ? '仅建立 BLE 连接 · 请确认所选开发板'
-    : '设备列表：BlueZ 5.62 / L-45D9';
+  $('connection-title').textContent = state.phase === 'connected'
+    ? `已连接：${state.deviceName}` : titles[state.phase];
+  const busy = ['choosing','connecting','retiring','suspended'].includes(state.phase);
+  const connected = state.phase === 'connected';
+  const options = [new Option('尚未选择', '')];
+  options[0].disabled = true;
+  for (const device of state.devices || []) options.push(new Option(device.label, device.key));
+  picker.replaceChildren(...options);
+  picker.value = state.selectedKey || '';
+  picker.disabled = !supported || busy || connected || !state.devices?.length;
+  $('device-selection-note').textContent = state.devices?.length
+    ? '此列表显示已授权给这个网页的设备。'
+    : '尚未授权设备，请点“查找设备”。';
+  find.disabled = !supported || busy || connected;
+  primary.disabled = !supported || busy || (!state.deviceName && !connected);
+  $('primary-label').textContent = connected ? '断开' : state.phase === 'connecting' ? '正在连接…' : '连接';
+  const messages = {
+    idle:'选择设备后点击连接。', choosing:'请在浏览器列表中选择设备。',
+    selected:'已选择设备，点击连接。', connected:'',
+    disconnected:'连接已断开，可重新连接。', connecting:'请保持页面在前台。',
+    suspended:'返回前台后检查连接。',
+  };
+  $('connection-message').textContent = ['error','retiring'].includes(state.phase)
+    ? state.message : messages[state.phase] ?? '';
 }
 
-const connection = new BluetoothConnection({ bluetooth: navigator.bluetooth, onChange: render });
+const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render });
 render(connection.state);
-if (!supported) {
+if (supported) void connection.loadAuthorized();
+else {
   $('compatibility').hidden = false;
-  $('compatibility').textContent = !secure
-    ? '连接蓝牙需要可信 HTTPS。手机请使用正式 HTTPS 地址；电脑预览可使用 localhost。直接打开文件或局域网 HTTP 地址无法用于手机蓝牙连接。'
-    : '当前浏览器不支持网页蓝牙。请用安卓 Chrome 打开，并开启手机蓝牙。';
+  $('compatibility').textContent = !window.isSecureContext
+    ? '请使用正式 HTTPS 网页地址打开。'
+    : '请用安卓 Chrome 打开，并开启手机蓝牙。';
 }
-
+find.addEventListener('click', () => { void connection.choose(); });
 primary.addEventListener('click', () => {
   if (connection.state.phase === 'connected') connection.disconnect();
   else if (connection.device) void connection.connect();
-  else void connection.choose();
 });
-secondary.addEventListener('click', () => { void connection.choose(); });
+picker.addEventListener('change', () => {
+  if (!connection.selectAuthorized(picker.value)) render(connection.state);
+});
 document.addEventListener('visibilitychange', () => connection.setForeground(!document.hidden));
 window.addEventListener('pagehide', () => connection.disconnect());
 
 const installHelp = $('install-help');
 const installer = new PhoneInstall({
-  onChange: ({ ready, installed, busy }) => {
+  onChange:({ready,installed,busy}) => {
     $('install-action').hidden = installed;
     $('install-action').disabled = !ready || busy;
     $('install-action').textContent = busy ? '正在打开…' : '保存到手机';
     $('installed-note').hidden = !installed;
-  },
-  showHelp: () => installHelp.showModal(),
+  }, showHelp:() => installHelp.showModal(),
 });
 $('install-action').addEventListener('click', () => { void installer.save(); });
 $('install-help-close').addEventListener('click', () => installHelp.close());
-installHelp.addEventListener('click', event => {
-  if (event.target === installHelp) {
-    const rect = installHelp.getBoundingClientRect();
-    if (event.clientX < rect.left || event.clientX > rect.right ||
-        event.clientY < rect.top || event.clientY > rect.bottom) installHelp.close();
-  }
-});
-
-function offlineStatus({ ready = false, title, description, retry = false }) {
+function offlineStatus({ready=false,title,description,retry=false}) {
   document.querySelector('.offline-panel').dataset.ready = String(ready);
   $('offline-title').textContent = title;
   $('offline-description').textContent = description;

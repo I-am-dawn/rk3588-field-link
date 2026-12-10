@@ -3,9 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#eff3ed">
-  <meta name="description" content="离线打开，通过蓝牙连接你的 RK3588 开发板。">
-  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f7f5">
+  <meta name="description" content="小希蓝牙连接">
   <title>小希</title>
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -14,65 +13,31 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <header class="masthead">
-      <a class="brand" href="./" aria-label="小希首页">
-        <span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 19V5h7M5 12h10M12 5l7 7-7 7"/></svg></span>
-        <span>小希<small>XIAOXI</small></span>
-      </a>
-      <span class="edition">RK3588<span>连接版 01</span></span>
-    </header>
-
-    <main>
-      <section class="intro" aria-labelledby="page-title">
-        <div class="eyebrow"><span></span>近距离 · 无需局域网</div>
-        <h1 id="page-title">连接你的<br><span>RK3588。</span></h1>
-        <p>网页提前准备好，<br class="desktop-break">到了室外，打开蓝牙就能连接。</p>
-        <div class="intro-note"><span class="note-line"></span>手机与开发板，通过蓝牙直连。</div>
-      </section>
-
-      <section class="connection-card" aria-labelledby="connection-title" data-phase="idle">
-        <div class="card-top"><span>蓝牙连接</span><span class="status-tag" id="status-tag"><i></i><span>未连接</span></span></div>
-        <div class="signal" aria-hidden="true">
-          <div class="signal-ring ring-one"></div><div class="signal-ring ring-two"></div>
-          <div class="signal-core"><svg viewBox="0 0 32 40"><path d="M8 10l17 20-9 7V3l9 7L8 30"/></svg></div>
-          <span class="signal-dot dot-one"></span><span class="signal-dot dot-two"></span>
-        </div>
-        <h2 id="connection-title" aria-live="polite">等待连接</h2>
-        <p class="connection-message" id="connection-message" role="status">选择目标开发板，确认后连接。</p>
-        <div class="device-row"><span class="device-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></svg></span><div><span class="field-label">目标设备</span><strong id="device-name">尚未选择</strong></div><span class="device-type">BLE</span></div>
-        <button class="button primary" id="primary-action" type="button"><span id="primary-label">选择蓝牙设备</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6l6 6-6 6"/></svg></button>
-        <button class="button secondary" id="secondary-action" type="button" hidden>重新选择设备</button>
-        <p class="scope-note" id="scope-note">请在设备列表中选择你的目标开发板。</p>
-        <div class="compatibility" id="compatibility" role="alert" hidden></div>
-      </section>
-
-      <section class="offline-panel" aria-label="离线准备状态">
-        <span class="offline-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v11m-4-4l4 4 4-4M5 15v5h14v-5"/></svg></span>
-        <div><h2 id="offline-title">正在保存离线网页</h2><p id="offline-description">自动完成，稍候即可保存到手机。</p></div>
-        <span class="offline-indicator" id="offline-indicator" aria-hidden="true"></span>
-        <button id="offline-retry" class="text-button" type="button" hidden>重试</button>
-        <button id="install-action" class="text-button" type="button" disabled>保存到手机</button>
-        <span id="installed-note" class="installed-note" hidden>已添加到桌面</span>
-      </section>
-
-      <details class="help"><summary>第一次使用？<span aria-hidden="true">+</span></summary><div class="help-content">
-        <ol><li><strong>只需准备一次</strong>用安卓 Chrome 打开网页链接，等“离线包已就绪”，点“保存到手机”。以后从桌面打开即可。</li><li><strong>选择设备</strong>打开手机蓝牙，让开发板处于 BLE 广播状态，选择 <b>BlueZ 5.62</b> 或 <b>L-45D9</b>。</li><li><strong>确认连接</strong>核对所选名称，再点击“连接此设备”。首次可能出现系统授权。</li></ol>
-        <p>同名设备无法仅凭名称区分，请确认目标开发板。系统蓝牙中可配对，不代表网页一定能发现；设备需要广播 BLE。</p>
-        <p>连接版只建立蓝牙连接。页面不会读取或发送设备控制命令。锁屏或切到后台可能断开，回到前台后检查状态。</p>
-        <p>出门前关闭 Wi-Fi 和移动数据，关闭页面，再从桌面重新打开测试。清理浏览器站点数据后需要重新准备离线包。</p>
-      </div></details>
-    </main>
-    <footer><span>离线准备，现场连接。</span><span>BLE · v0.1.2</span></footer>
-  </div>
-  <dialog id="install-help" class="install-help" aria-labelledby="install-help-title">
-    <span class="dialog-eyebrow">首次准备 · 最后一步</span>
+  <main class="shell">
+    <header><h1>小希</h1><span class="version">v0.1.3</span></header>
+    <section class="connection-card" data-phase="idle" aria-label="蓝牙连接">
+      <label for="device-select">蓝牙设备</label>
+      <select id="device-select" aria-describedby="device-selection-note"><option value="">尚未选择</option></select>
+      <p id="device-selection-note" class="hint">尚未授权设备，请点“查找设备”。</p>
+      <button class="button secondary" id="secondary-action" type="button">查找设备</button>
+      <p class="hint chooser-hint">新设备由浏览器列出</p>
+      <div class="connection-status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><h2 id="connection-title">未连接</h2></div>
+      <p id="connection-message" class="hint" role="status">选择设备后点击连接。</p>
+      <button class="button primary" id="primary-action" type="button" disabled><span id="primary-label">连接</span></button>
+      <div class="compatibility" id="compatibility" role="alert" hidden></div>
+    </section>
+    <section class="offline-panel" aria-label="离线网页">
+      <div><h2 id="offline-title">正在准备离线网页</h2><p id="offline-description">首次打开请保持网络连接。</p></div>
+      <button id="offline-retry" class="text-button" type="button" hidden>重试</button>
+      <button id="install-action" class="text-button" type="button" disabled>保存到手机</button>
+      <span id="installed-note" hidden>已添加到桌面</span>
+    </section>
+  </main>
+  <dialog id="install-help" aria-labelledby="install-help-title">
     <h2 id="install-help-title">保存到手机桌面</h2>
-    <p>网页已准备好离线使用。请在安卓 Chrome 中：</p>
-    <ol><li>点右上角 <strong>⋮</strong> 菜单。</li><li>选择 <strong>添加到主屏幕</strong> 或 <strong>安装应用</strong>。</li><li>按提示确认，以后从桌面打开。</li></ol>
-    <p class="dialog-note">如果当前在微信、QQ 或其他应用内打开，请先选择“在 Chrome 中打开”，再保存到桌面。</p>
+    <p>在安卓 Chrome 中打开右上角 <strong>⋮</strong>，选择 <strong>添加到主屏幕</strong> 或 <strong>安装应用</strong>。</p>
     <button id="install-help-close" class="button primary" type="button">知道了</button>
   </dialog>
-  <noscript>此网页需要开启 JavaScript 才能连接蓝牙。</noscript>
+  <noscript>请开启 JavaScript。</noscript>
 </body>
 </html>

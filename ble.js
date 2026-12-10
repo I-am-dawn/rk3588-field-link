@@ -23,6 +23,9 @@ export class BluetoothConnection {
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.device = null;
+    this.devices = new Map();
+    this.nextDeviceKey = 1;
+    this.selectedKey = '';
     this.generation = 0;
     this.timer = null;
     this.retiring = false;
@@ -40,8 +43,60 @@ export class BluetoothConnection {
   }
 
   publish(phase, message) {
-    this.state = Object.freeze({ phase, message, deviceName: this.device?.name || '' });
+    const counts = new Map();
+    for (const device of this.devices.values()) counts.set(device.name, (counts.get(device.name) || 0) + 1);
+    const positions = new Map();
+    const devices = [...this.devices].map(([key, device]) => {
+      const position = (positions.get(device.name) || 0) + 1;
+      positions.set(device.name, position);
+      return Object.freeze({ key, name: device.name,
+        label: counts.get(device.name) > 1 ? `${device.name}（设备 ${position}）` : device.name });
+    });
+    this.state = Object.freeze({ phase, message, deviceName: this.device?.name || '',
+      selectedKey: this.selectedKey, devices: Object.freeze(devices) });
     this.onChange(this.state);
+  }
+
+  canSelect() {
+    return !this.retiring && !['choosing', 'connecting', 'connected', 'suspended'].includes(this.state.phase);
+  }
+
+  remember(device, replace = false) {
+    if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) return null;
+    for (const [key, known] of this.devices) {
+      if (known === device || (known.id && device.id && known.id === device.id)) {
+        if (replace) this.devices.set(key, device);
+        return key;
+      }
+    }
+    const key = String(this.nextDeviceKey++);
+    this.devices.set(key, device);
+    return key;
+  }
+
+  async loadAuthorized() {
+    if (typeof this.bluetooth?.getDevices !== 'function') return;
+    try {
+      // Permission inventory only. This neither scans nor opens a GATT connection.
+      const devices = await this.bluetooth.getDevices();
+      for (const device of devices) this.remember(device);
+      this.publish(this.state.phase, this.state.message);
+    } catch {
+      // Some browsers expose getDevices but deny it. The system chooser still works.
+    }
+  }
+
+  selectAuthorized(key) {
+    if (!this.canSelect()) return false;
+    const device = this.devices.get(key);
+    if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) return false;
+    this.generation += 1;
+    this.detach();
+    this.device = device;
+    this.selectedKey = key;
+    device.addEventListener('gattserverdisconnected', this.disconnected);
+    this.publish('selected', '已选择设备。核对名称后，再点击“连接此设备”。');
+    return true;
   }
 
   clearDeadline() {
@@ -54,8 +109,7 @@ export class BluetoothConnection {
   }
 
   async choose() {
-    if (!this.bluetooth?.requestDevice || this.retiring ||
-        ['choosing', 'connecting', 'connected', 'suspended'].includes(this.state.phase)) return;
+    if (!this.bluetooth?.requestDevice || !this.canSelect()) return;
     const generation = ++this.generation;
     this.publish('choosing', '在系统列表中选择目标开发板。');
     try {
@@ -70,6 +124,7 @@ export class BluetoothConnection {
       }
       this.detach();
       this.device = device;
+      this.selectedKey = this.remember(device, true);
       device.addEventListener('gattserverdisconnected', this.disconnected);
       this.publish('selected', '请确认这是你的目标开发板，再点击连接。');
     } catch (error) {
