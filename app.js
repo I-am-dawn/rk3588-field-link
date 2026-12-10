@@ -7,7 +7,7 @@ const primary = $('primary-action');
 const find = $('secondary-action');
 const picker = $('device-select');
 const card = document.querySelector('.connection-card');
-const supported = window.isSecureContext && Boolean(navigator.bluetooth?.requestDevice);
+const supported = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 
 const titles = { idle:'未连接', choosing:'正在选择设备', selected:'未连接',
   connecting:'正在连接', connected:'已连接', disconnected:'未连接',
@@ -31,25 +31,23 @@ function render(state) {
   find.disabled = !supported || busy || connected;
   primary.disabled = !supported || busy || (!state.deviceName && !connected);
   $('primary-label').textContent = connected ? '断开' : state.phase === 'connecting' ? '正在连接…' : '连接';
-  const messages = {
-    idle:'选择设备后点击连接。', choosing:'请在浏览器列表中选择设备。',
-    selected:'已选择设备，点击连接。', connected:'',
-    disconnected:'连接已断开，可重新连接。', connecting:'请保持页面在前台。',
-    suspended:'返回前台后检查连接。',
-  };
-  $('connection-message').textContent = ['error','retiring'].includes(state.phase)
-    ? state.message : messages[state.phase] ?? '';
+  // A chooser rejection returns to idle/disconnected. Keep its actual message.
+  $('connection-message').textContent = connected ? '' : state.message;
+  if (!supported) {
+    $('compatibility').hidden = false;
+    $('connection-title').textContent = !window.isSecureContext
+      ? '网页地址不受支持' : '当前浏览器不支持网页蓝牙';
+    $('connection-message').textContent = '';
+    $('device-selection-note').textContent = '';
+    $('compatibility').textContent = !window.isSecureContext
+      ? '请使用正式 HTTPS 网页地址打开。'
+      : '请用安卓 Google Chrome 打开此网页，再点击“查找设备”。手机系统蓝牙设置能发现设备，不代表当前浏览器支持网页蓝牙。';
+  }
 }
 
 const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render });
 render(connection.state);
 if (supported) void connection.loadAuthorized();
-else {
-  $('compatibility').hidden = false;
-  $('compatibility').textContent = !window.isSecureContext
-    ? '请使用正式 HTTPS 网页地址打开。'
-    : '请用安卓 Chrome 打开，并开启手机蓝牙。';
-}
 find.addEventListener('click', () => { void connection.choose(); });
 primary.addEventListener('click', () => {
   if (connection.state.phase === 'connected') connection.disconnect();

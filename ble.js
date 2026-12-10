@@ -1,6 +1,9 @@
 export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9']);
 
-export function connectionError(error) {
+export function connectionError(error, action = 'connect') {
+  if (action === 'choose' && error?.name === 'NotSupportedError') {
+    return '当前浏览器不支持蓝牙设备选择，请用安卓 Google Chrome 打开此网页。';
+  }
   const messages = {
     NotFoundError: '未选择设备。准备好后可以重新选择。',
     NotAllowedError: '蓝牙访问未获允许，请检查浏览器权限后重试。',
@@ -30,7 +33,7 @@ export class BluetoothConnection {
     this.timer = null;
     this.retiring = false;
     this.foreground = true;
-    this.state = { phase: 'idle', deviceName: '', message: '选择目标开发板，确认后连接。' };
+    this.state = { phase: 'idle', deviceName: '', message: '选择设备后点击连接。' };
     this.disconnected = () => {
       if (this.state.phase === 'connecting') {
         this.disconnect();
@@ -109,7 +112,7 @@ export class BluetoothConnection {
   }
 
   async choose() {
-    if (!this.bluetooth?.requestDevice || !this.canSelect()) return;
+    if (typeof this.bluetooth?.requestDevice !== 'function' || !this.canSelect()) return;
     const generation = ++this.generation;
     this.publish('choosing', '在系统列表中选择目标开发板。');
     try {
@@ -129,7 +132,7 @@ export class BluetoothConnection {
       this.publish('selected', '请确认这是你的目标开发板，再点击连接。');
     } catch (error) {
       if (generation !== this.generation) return;
-      this.publish(this.device ? 'disconnected' : 'idle', connectionError(error));
+      this.publish(this.device ? 'disconnected' : 'idle', connectionError(error, 'choose'));
     }
   }
 
