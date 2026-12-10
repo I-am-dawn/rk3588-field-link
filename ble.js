@@ -2,6 +2,11 @@ import { SERVICE_UUID } from './protocol.js';
 import { VehicleControl } from './controls.js';
 
 export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9', 'L-F732']);
+const UNKNOWN_DEVICE_LABEL = '车辆蓝牙（待读取身份）';
+
+function deviceLabel(device) {
+  return DEVICE_NAMES.includes(device?.name) ? device.name : UNKNOWN_DEVICE_LABEL;
+}
 
 export function connectionError(error, action = 'connect') {
   if (action === 'choose' && error?.name === 'NotSupportedError') {
@@ -35,6 +40,8 @@ export class BluetoothConnection {
     this.clearTimer = clearTimer;
     this.device = null;
     this.devices = new Map();
+    this.chooserDevices = new WeakSet();
+    this.chooserDeviceIds = new Set();
     this.nextDeviceKey = 1;
     this.selectedKey = '';
     this.generation = 0;
@@ -62,15 +69,19 @@ export class BluetoothConnection {
 
   publish(phase, message) {
     const counts = new Map();
-    for (const device of this.devices.values()) counts.set(device.name, (counts.get(device.name) || 0) + 1);
+    for (const device of this.devices.values()) {
+      const label = deviceLabel(device);
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
     const positions = new Map();
     const devices = [...this.devices].map(([key, device]) => {
-      const position = (positions.get(device.name) || 0) + 1;
-      positions.set(device.name, position);
+      const label = deviceLabel(device);
+      const position = (positions.get(label) || 0) + 1;
+      positions.set(label, position);
       return Object.freeze({ key, name: device.name,
-        label: counts.get(device.name) > 1 ? `${device.name}（设备 ${position}）` : device.name });
+        label: counts.get(label) > 1 ? `${label}（设备 ${position}）` : label });
     });
-    this.state = Object.freeze({ phase, message, deviceName: this.device?.name || '',
+    this.state = Object.freeze({ phase, message, deviceName: this.device ? deviceLabel(this.device) : '',
       selectedKey: this.selectedKey, devices: Object.freeze(devices),
       controlStatus:this.controlStatus, controlMessage:this.controlMessage });
     this.onChange(this.state);
@@ -81,7 +92,7 @@ export class BluetoothConnection {
   }
 
   remember(device, replace = false) {
-    if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) return null;
+    if (!device?.gatt || (!DEVICE_NAMES.includes(device.name) && !this.chosenByThisPage(device))) return null;
     for (const [key, known] of this.devices) {
       if (known === device || (known.id && device.id && known.id === device.id)) {
         if (replace) this.devices.set(key, device);
@@ -91,6 +102,16 @@ export class BluetoothConnection {
     const key = String(this.nextDeviceKey++);
     this.devices.set(key, device);
     return key;
+  }
+
+  chosenByThisPage(device) {
+    return this.chooserDevices.has(device) ||
+      (typeof device?.id === 'string' && device.id.length > 0 && this.chooserDeviceIds.has(device.id));
+  }
+
+  authorizeChooserResult(device) {
+    this.chooserDevices.add(device);
+    if (typeof device.id === 'string' && device.id.length > 0) this.chooserDeviceIds.add(device.id);
   }
 
   async loadAuthorized() {
@@ -108,7 +129,7 @@ export class BluetoothConnection {
   selectAuthorized(key) {
     if (!this.canSelect()) return false;
     const device = this.devices.get(key);
-    if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) return false;
+    if (!device?.gatt || (!DEVICE_NAMES.includes(device.name) && !this.chosenByThisPage(device))) return false;
     this.generation += 1;
     this.detach();
     this.device = device;
@@ -134,17 +155,23 @@ export class BluetoothConnection {
     try {
       // Called synchronously within the user's click; no permission preflight await.
       const device = await this.bluetooth.requestDevice({
-        filters: DEVICE_NAMES.map(name => ({ name })),
+        filters: [...DEVICE_NAMES.map(name => ({ name })), { services: [SERVICE_UUID] }],
         optionalServices: [SERVICE_UUID],
       });
       if (generation !== this.generation) return;
-      if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) {
-        this.publish('error', '所选设备不在目标名称列表中，请重新选择。');
+      if (!device?.gatt) {
+        this.publish('error', '所选设备不支持 BLE 连接，请重新选择。');
         return;
       }
+      this.authorizeChooserResult(device);
       this.detach();
       this.device = device;
       this.selectedKey = this.remember(device, true);
+      if (!this.selectedKey) {
+        this.device = null;
+        this.publish('error', '无法选择此蓝牙设备，请重新查找。');
+        return;
+      }
       device.addEventListener('gattserverdisconnected', this.disconnected);
       this.publish('selected', '请确认这是你的目标开发板，再点击连接。');
     } catch (error) {
