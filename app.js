@@ -1,6 +1,7 @@
 import { BluetoothConnection } from './ble.js';
 import { prepareOffline } from './offline.js';
 import { PhoneInstall } from './install.js';
+import { VehicleUI } from './vehicle-ui.js';
 
 const $ = id => document.getElementById(id);
 const primary = $('primary-action');
@@ -8,6 +9,7 @@ const find = $('secondary-action');
 const picker = $('device-select');
 const card = document.querySelector('.connection-card');
 const supported = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
+const vehicle = new VehicleUI(() => connection);
 
 const titles = { idle:'未连接', choosing:'正在选择设备', selected:'未连接',
   connecting:'正在连接', connected:'已连接', disconnected:'未连接',
@@ -32,7 +34,9 @@ function render(state) {
   primary.disabled = !supported || busy || (!state.deviceName && !connected);
   $('primary-label').textContent = connected ? '断开' : state.phase === 'connecting' ? '正在连接…' : '连接';
   // A chooser rejection returns to idle/disconnected. Keep its actual message.
-  $('connection-message').textContent = connected ? '' : state.message;
+  $('connection-message').textContent = connected
+    ? state.controlMessage || (state.controlStatus === 'checking' ? '正在读取设备能力…' : '')
+    : state.message;
   if (!supported) {
     $('compatibility').hidden = false;
     $('connection-title').textContent = !window.isSecureContext
@@ -43,21 +47,30 @@ function render(state) {
       ? '请使用正式 HTTPS 网页地址打开。'
       : '请用安卓 Google Chrome 打开此网页，再点击“查找设备”。手机系统蓝牙设置能发现设备，不代表当前浏览器支持网页蓝牙。';
   }
+  vehicle.connectionChanged(state.phase);
 }
 
-const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render });
+const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render,
+  onControl:value => vehicle.render(value) });
 render(connection.state);
 if (supported) void connection.loadAuthorized();
 find.addEventListener('click', () => { void connection.choose(); });
-primary.addEventListener('click', () => {
-  if (connection.state.phase === 'connected') connection.disconnect();
+primary.addEventListener('click', async () => {
+  if (connection.state.phase === 'connected') {
+    await vehicle.clearMovement(true);
+    connection.disconnect();
+  }
   else if (connection.device) void connection.connect();
 });
 picker.addEventListener('change', () => {
   if (!connection.selectAuthorized(picker.value)) render(connection.state);
 });
-document.addEventListener('visibilitychange', () => connection.setForeground(!document.hidden));
-window.addEventListener('pagehide', () => connection.disconnect());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) void vehicle.clearMovement(true);
+  connection.setForeground(!document.hidden);
+  if (!document.hidden) vehicle.render(vehicle.view);
+});
+window.addEventListener('pagehide', () => { void vehicle.clearMovement(true); connection.disconnect(); });
 
 const installHelp = $('install-help');
 const installer = new PhoneInstall({

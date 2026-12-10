@@ -1,4 +1,7 @@
-export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9']);
+import { SERVICE_UUID } from './protocol.js';
+import { VehicleControl } from './controls.js';
+
+export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9', 'L-F732']);
 
 export function connectionError(error, action = 'connect') {
   if (action === 'choose' && error?.name === 'NotSupportedError') {
@@ -15,14 +18,19 @@ export function connectionError(error, action = 'connect') {
   return messages[error?.name] || '连接未完成。请检查手机蓝牙和设备状态后重试。';
 }
 
-// Connection only: never discovers services or reads/writes characteristics.
 export class BluetoothConnection {
-  constructor({ bluetooth, onChange = () => {}, timeoutMs = 15000,
+  constructor({ bluetooth, onChange = () => {}, onControl = () => {}, timeoutMs = 15000, controlTimeoutMs = 3000,
     setTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
     clearTimer = timer => globalThis.clearTimeout(timer) } = {}) {
     this.bluetooth = bluetooth;
     this.onChange = onChange;
+    this.onControl = onControl;
+    this.control = null;
+    this.initializingControl = null;
+    this.controlStatus = 'idle';
+    this.controlMessage = '';
     this.timeoutMs = timeoutMs;
+    this.controlTimeoutMs = controlTimeoutMs;
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.device = null;
@@ -35,11 +43,18 @@ export class BluetoothConnection {
     this.foreground = true;
     this.state = { phase: 'idle', deviceName: '', message: '选择设备后点击连接。' };
     this.disconnected = () => {
+      if (this.retiring) return;
+      const pending = this.control?.pendingOperation || this.initializingControl?.pendingOperation;
+      if (pending) {
+        this.retireControl('蓝牙连接已断开', pending);
+        return;
+      }
       if (this.state.phase === 'connecting') {
         this.disconnect();
         return;
       }
       this.generation += 1;
+      this.clearControl();
       this.clearDeadline();
       this.publish('disconnected', '蓝牙连接已断开，可以手动重新连接。');
     };
@@ -56,7 +71,8 @@ export class BluetoothConnection {
         label: counts.get(device.name) > 1 ? `${device.name}（设备 ${position}）` : device.name });
     });
     this.state = Object.freeze({ phase, message, deviceName: this.device?.name || '',
-      selectedKey: this.selectedKey, devices: Object.freeze(devices) });
+      selectedKey: this.selectedKey, devices: Object.freeze(devices),
+      controlStatus:this.controlStatus, controlMessage:this.controlMessage });
     this.onChange(this.state);
   }
 
@@ -119,6 +135,7 @@ export class BluetoothConnection {
       // Called synchronously within the user's click; no permission preflight await.
       const device = await this.bluetooth.requestDevice({
         filters: DEVICE_NAMES.map(name => ({ name })),
+        optionalServices: [SERVICE_UUID],
       });
       if (generation !== this.generation) return;
       if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) {
@@ -160,6 +177,7 @@ export class BluetoothConnection {
       if (!server.connected) throw new DOMException('Disconnected', 'NetworkError');
       this.publish(this.foreground ? 'connected' : 'suspended',
         this.foreground ? '已建立 BLE 连接。' : '页面已转入后台，返回后重新检查连接。');
+      void this.initializeControl(server, generation);
     } catch (error) {
       if (generation === this.generation) this.publish('error', connectionError(error));
     } finally {
@@ -176,8 +194,14 @@ export class BluetoothConnection {
 
   disconnect() {
     if (this.retiring) return;
+    const controlPending = this.control?.pendingOperation || this.initializingControl?.pendingOperation;
+    if (controlPending) {
+      this.retireControl('已断开蓝牙连接', controlPending);
+      return;
+    }
     const pending = this.state.phase === 'connecting';
     this.generation += 1;
+    this.clearControl();
     this.clearDeadline();
     this.device?.removeEventListener('gattserverdisconnected', this.disconnected);
     try { this.device?.gatt?.disconnect(); } catch { /* Already disconnected. */ }
@@ -193,11 +217,84 @@ export class BluetoothConnection {
 
   setForeground(visible) {
     this.foreground = visible;
+    this.control?.setForeground(visible);
     if (!visible && this.state.phase === 'connected') {
       this.publish('suspended', '页面已转入后台，返回后重新检查连接。');
     } else if (visible && this.state.phase === 'suspended') {
       this.publish(this.device?.gatt?.connected ? 'connected' : 'disconnected',
         this.device?.gatt?.connected ? '已返回前台，蓝牙连接仍在。' : '蓝牙连接已断开，可以手动重新连接。');
+      if (this.device?.gatt?.connected) void this.control?.refresh();
     }
+  }
+
+  clearControl() {
+    this.control?.close();
+    this.initializingControl?.close();
+    this.control = null;
+    this.initializingControl = null;
+    this.controlStatus = 'idle'; this.controlMessage = '';
+    this.onControl({ status:'idle', info:null, state:null });
+  }
+
+  async initializeControl(server, generation) {
+    this.clearControl();
+    this.controlStatus = 'checking';
+    this.onControl({ status:'checking', info:null, state:null });
+    const client = new VehicleControl({ server,
+      timeoutMs:this.controlTimeoutMs,
+      valid:() => generation === this.generation && server.connected,
+      onProgress:message => {
+        if (generation !== this.generation) return;
+        this.onControl({ status:'checking', message, info:null, state:null });
+      },
+      onChange:value => {
+        if (generation !== this.generation) return;
+        this.onControl({ status:'ready', ...value });
+      },
+      onFatal:(message,pending) => {
+        if (generation !== this.generation) return;
+        this.retireControl(message, pending);
+      },
+    });
+    this.initializingControl = client;
+    try {
+      await client.initialize();
+      if (generation !== this.generation) { client.close(); return; }
+      this.control = client;
+      this.controlStatus = 'ready';
+      client.emit();
+    } catch (error) {
+      client.close();
+      if (generation !== this.generation) return;
+      const absent = error.name === 'NotFoundError' && !client.serviceFound;
+      this.controlStatus = absent ? 'connection-only' : 'error';
+      this.controlMessage = absent
+        ? '此设备仅支持蓝牙连接'
+        : ['SecurityError','NotAllowedError'].includes(error.name)
+          ? '控制未获授权，请重新查找设备并允许蓝牙访问'
+          : error.message || '无法读取控制服务';
+      this.onControl({ status:this.controlStatus, message:this.controlMessage, info:null, state:null });
+    } finally {
+      if (this.initializingControl === client) this.initializingControl = null;
+    }
+    this.publish(this.foreground ? 'connected' : 'suspended', this.state.message);
+  }
+
+  retireControl(message, pending) {
+    const device = this.device;
+    const generation = ++this.generation;
+    this.retiring = true;
+    this.clearDeadline(); this.clearControl();
+    device?.removeEventListener('gattserverdisconnected', this.disconnected);
+    try { device?.gatt?.disconnect(); } catch {}
+    this.publish('retiring', `${message}，正在结束旧操作…`);
+    const finished = () => {
+      if (generation !== this.generation || !this.retiring) return;
+      try { device?.gatt?.disconnect(); } catch {}
+      this.retiring = false;
+      device?.addEventListener('gattserverdisconnected', this.disconnected);
+      this.publish('disconnected', '旧操作已结束，可以重新连接。');
+    };
+    Promise.resolve(pending).then(finished,finished);
   }
 }

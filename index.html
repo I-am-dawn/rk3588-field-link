@@ -14,7 +14,7 @@
 </head>
 <body>
   <main class="shell">
-    <header><h1>小希</h1><span class="version">v0.1.4</span></header>
+    <header><h1>小希</h1><span class="version">v0.2.0</span></header>
     <section class="connection-card" data-phase="idle" aria-label="蓝牙连接">
       <label for="device-select">蓝牙设备</label>
       <select id="device-select" aria-describedby="device-selection-note"><option value="">尚未选择</option></select>
@@ -25,6 +25,23 @@
       <p id="connection-message" class="hint" role="status">选择设备后点击连接。</p>
       <button class="button primary" id="primary-action" type="button" disabled><span id="primary-label">连接</span></button>
       <div class="compatibility" id="compatibility" role="alert" hidden></div>
+    </section>
+    <section id="vehicle-controls" class="vehicle-card" aria-label="车辆控制" hidden>
+      <h2>车辆控制</h2>
+      <p id="vehicle-message" class="hint" role="status">正在读取状态…</p>
+      <div id="motion-controls">
+        <div id="joystick" class="joystick" role="button" tabindex="0" aria-label="按住拖动行驶，松手停止" aria-disabled="true"><span id="joystick-knob"></span></div>
+        <div class="control-row"><label for="speed-limit">限速</label><output id="speed-value">0.20 m/s</output></div>
+        <input id="speed-limit" type="range" min="10" max="60" step="1" value="20" disabled>
+        <button id="vehicle-stop" class="button stop" type="button" disabled>停止</button>
+        <p id="motion-state" class="hint">请求速度：未知</p>
+      </div>
+      <div id="power-controls" class="power-controls"><span>电机电源</span><strong id="power-state">未知</strong><button id="power-action" class="button secondary" type="button" disabled>读取中</button></div>
+      <div id="pwm-controls" class="pwm-controls">
+        <div class="control-row"><label for="brightness">亮度</label><output id="brightness-value">未知</output></div>
+        <input id="brightness" type="range" min="0" max="2" step="1" value="0" disabled>
+        <div class="ticks"><span>0%</span><span>50%</span><span>100%</span></div>
+      </div>
     </section>
     <section class="offline-panel" aria-label="离线网页">
       <div><h2 id="offline-title">正在准备离线网页</h2><p id="offline-description">首次打开请保持网络连接。</p></div>
