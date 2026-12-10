@@ -1,0 +1,145 @@
+export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9']);
+
+export function connectionError(error) {
+  const messages = {
+    NotFoundError: '未选择设备。准备好后可以重新选择。',
+    NotAllowedError: '蓝牙访问未获允许，请检查浏览器权限后重试。',
+    SecurityError: '此页面无法访问蓝牙，请使用受信任的 HTTPS 地址。',
+    NetworkError: '连接未完成。请让设备靠近手机，并确认设备正在广播 BLE。',
+    NotSupportedError: '该设备无法建立 BLE 连接。传统蓝牙配对不能代替 BLE 广播。',
+    InvalidStateError: '蓝牙当前不可用，请打开手机蓝牙后重试。',
+  };
+  return messages[error?.name] || '连接未完成。请检查手机蓝牙和设备状态后重试。';
+}
+
+// Connection only: never discovers services or reads/writes characteristics.
+export class BluetoothConnection {
+  constructor({ bluetooth, onChange = () => {}, timeoutMs = 15000,
+    setTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
+    clearTimer = timer => globalThis.clearTimeout(timer) } = {}) {
+    this.bluetooth = bluetooth;
+    this.onChange = onChange;
+    this.timeoutMs = timeoutMs;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
+    this.device = null;
+    this.generation = 0;
+    this.timer = null;
+    this.retiring = false;
+    this.foreground = true;
+    this.state = { phase: 'idle', deviceName: '', message: '选择目标开发板，确认后连接。' };
+    this.disconnected = () => {
+      if (this.state.phase === 'connecting') {
+        this.disconnect();
+        return;
+      }
+      this.generation += 1;
+      this.clearDeadline();
+      this.publish('disconnected', '蓝牙连接已断开，可以手动重新连接。');
+    };
+  }
+
+  publish(phase, message) {
+    this.state = Object.freeze({ phase, message, deviceName: this.device?.name || '' });
+    this.onChange(this.state);
+  }
+
+  clearDeadline() {
+    if (this.timer !== null) this.clearTimer(this.timer);
+    this.timer = null;
+  }
+
+  detach() {
+    this.device?.removeEventListener('gattserverdisconnected', this.disconnected);
+  }
+
+  async choose() {
+    if (!this.bluetooth?.requestDevice || this.retiring ||
+        ['choosing', 'connecting', 'connected', 'suspended'].includes(this.state.phase)) return;
+    const generation = ++this.generation;
+    this.publish('choosing', '在系统列表中选择目标开发板。');
+    try {
+      // Called synchronously within the user's click; no permission preflight await.
+      const device = await this.bluetooth.requestDevice({
+        filters: DEVICE_NAMES.map(name => ({ name })),
+      });
+      if (generation !== this.generation) return;
+      if (!device?.gatt || !DEVICE_NAMES.includes(device.name)) {
+        this.publish('error', '所选设备不在目标名称列表中，请重新选择。');
+        return;
+      }
+      this.detach();
+      this.device = device;
+      device.addEventListener('gattserverdisconnected', this.disconnected);
+      this.publish('selected', '请确认这是你的目标开发板，再点击连接。');
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.publish(this.device ? 'disconnected' : 'idle', connectionError(error));
+    }
+  }
+
+  async connect() {
+    if (!this.device?.gatt || this.retiring || !this.foreground ||
+        ['choosing', 'connecting', 'connected', 'suspended'].includes(this.state.phase)) return;
+    const device = this.device;
+    const generation = ++this.generation;
+    this.publish('connecting', '正在建立蓝牙连接，请保持页面在前台。');
+    this.timer = this.setTimer(() => {
+      if (generation !== this.generation) return;
+      this.retiring = true;
+      this.generation += 1;
+      this.timer = null;
+      device.removeEventListener('gattserverdisconnected', this.disconnected);
+      try { device.gatt.disconnect(); } catch { /* Connection may already be gone. */ }
+      this.publish('retiring', '连接超时，正在结束连接。长时间无响应时请重新打开页面。');
+    }, this.timeoutMs);
+    try {
+      const server = await device.gatt.connect();
+      if (generation !== this.generation) {
+        try { server.disconnect(); } catch { /* Discard an obsolete connection. */ }
+        return;
+      }
+      if (!server.connected) throw new DOMException('Disconnected', 'NetworkError');
+      this.publish(this.foreground ? 'connected' : 'suspended',
+        this.foreground ? '已建立 BLE 连接。' : '页面已转入后台，返回后重新检查连接。');
+    } catch (error) {
+      if (generation === this.generation) this.publish('error', connectionError(error));
+    } finally {
+      // Do not release a timed-out connection for reuse until the old Promise settles.
+      if (this.retiring) {
+        this.retiring = false;
+        device.addEventListener('gattserverdisconnected', this.disconnected);
+        this.publish('disconnected', '连接已结束，可重试。若设备没有 BLE 广播，将无法连接。');
+      } else if (generation === this.generation) {
+        this.clearDeadline();
+      }
+    }
+  }
+
+  disconnect() {
+    if (this.retiring) return;
+    const pending = this.state.phase === 'connecting';
+    this.generation += 1;
+    this.clearDeadline();
+    this.device?.removeEventListener('gattserverdisconnected', this.disconnected);
+    try { this.device?.gatt?.disconnect(); } catch { /* Already disconnected. */ }
+    if (pending) {
+      // A cancelled connect Promise must settle before reusing the same GATT device.
+      this.retiring = true;
+      this.publish('retiring', '正在结束本次连接，请稍候。');
+    } else {
+      this.device?.addEventListener('gattserverdisconnected', this.disconnected);
+      this.publish('disconnected', '已断开，可以手动重新连接。');
+    }
+  }
+
+  setForeground(visible) {
+    this.foreground = visible;
+    if (!visible && this.state.phase === 'connected') {
+      this.publish('suspended', '页面已转入后台，返回后重新检查连接。');
+    } else if (visible && this.state.phase === 'suspended') {
+      this.publish(this.device?.gatt?.connected ? 'connected' : 'disconnected',
+        this.device?.gatt?.connected ? '已返回前台，蓝牙连接仍在。' : '蓝牙连接已断开，可以手动重新连接。');
+    }
+  }
+}
