@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "野外连接 · RK3588",
-  "short_name": "野外连接",
+  "name": "小希",
+  "short_name": "小希",
   "description": "预先准备，离线打开，通过 BLE 连接开发板。",
   "lang": "zh-CN",
   "start_url": "./",
