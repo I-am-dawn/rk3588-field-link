@@ -42,7 +42,7 @@ export class VehicleUI {
     $('power-state').textContent = state?.powerPresent ? (state.powerOn ? '开启' : '关闭') : '未知';
     $('power-action').textContent = state?.powerPresent ? (state.powerOn ? '关闭电源' : '开启电源') : '状态未知';
     $('power-action').disabled = !enabled || value.busy || !state?.powerPresent;
-    const pwmReady = enabled && state.pwmPresent && state.pwmEnabled && state.pwmHz === 20 && state.level !== null;
+    const pwmReady = enabled && state.pwmPresent && state.pwmEnabled && state.pwmHz === 40 && state.level !== null;
     $('brightness').disabled = !pwmReady || value.busy;
     if (!this.brightnessGesture) {
       $('brightness-value').textContent = pwmReady ? `${[0,50,100][state.level]}%` : '未知';

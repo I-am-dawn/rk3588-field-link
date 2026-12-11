@@ -29,7 +29,7 @@ export function decodeInfo(value) {
     wmax: v.getUint16(10, true) / 1000, defaultVmax: v.getUint16(12, true) / 1000,
     pwmHz: v.getUint16(14, true), windowSeconds: v.getUint16(16, true),
     vmin: v.getUint16(18, true) / 1000 };
-  if (result.vmin !== .1 || result.vmax !== .6 || result.wmax !== 1.2 || result.defaultVmax !== .2 || result.pwmHz !== 20) {
+  if (result.vmin !== .1 || result.vmax !== .6 || result.wmax !== 1.2 || result.defaultVmax !== .2 || result.pwmHz !== 40) {
     throw new Error('设备控制参数不兼容');
   }
   return Object.freeze(result);
@@ -82,7 +82,7 @@ export function confirmCommand(value, bytes, payload = {}) {
       (!(payload.v || payload.w) || value.active);
     case OP.STOP: return value.v === 0 && value.w === 0 && !value.active;
     case OP.POWER: return value.powerPresent && value.powerOn === payload.on;
-    case OP.PWM: return value.pwmPresent && value.pwmEnabled && value.pwmHz === 20 && value.level === payload.level;
+    case OP.PWM: return value.pwmPresent && value.pwmEnabled && value.pwmHz === 40 && value.level === payload.level;
     default: return false;
   }
 }
