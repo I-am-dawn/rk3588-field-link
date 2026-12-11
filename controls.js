@@ -69,17 +69,31 @@ export class VehicleControl {
     if (op === OP.STOP) this.stopRequested = false;
     this.emit();
     try {
-      const state = await this.read();
+      // A confirmed read also carries the next sequence/challenge. Reuse it
+      // briefly for movement instead of paying two state reads for every frame.
+      const reusable = op === OP.MOVE && this.state?.healthy && this.state.owns && this.state.token &&
+        this.now() - this.readAt >= 0 && this.now() - this.readAt <= 80;
+      const state = reusable ? this.state : await this.read();
       if (this.stopRequested && op === OP.MOVE) return false;
       if (op !== OP.STOP && !state.healthy) throw new Error('板端状态不可用，请稍后重试');
       if (!state.owns || !state.token) throw new Error(RESULT_MESSAGES[4]);
-      const bytes = encodeCommand(op, state, payload);
-      if (this.now() - this.readAt > 200) throw new Error('请求已过期，请重新操作');
-      await this.operation(() => this.commandCharacteristic.writeValueWithResponse(bytes));
-      if (op === OP.MOVE) this.moving = Boolean(payload.v || payload.w);
+      let bytes, sentPayload;
+      const sent = await this.operation(async () => {
+        // Resolve held input at the actual write boundary. A release or STOP
+        // during a slow state read must not dispatch an obsolete MOVE.
+        if (op === OP.MOVE && (this.stopRequested || !this.foreground)) return false;
+        sentPayload = typeof payload === 'function' ? payload() : payload;
+        if (op === OP.MOVE && !sentPayload) return false;
+        if (this.now() - this.readAt > 200) throw new Error('请求已过期，请重新操作');
+        bytes = encodeCommand(op, state, sentPayload);
+        await this.commandCharacteristic.writeValueWithResponse(bytes);
+        return true;
+      });
+      if (!sent) return false;
+      if (op === OP.MOVE) this.moving = Boolean(sentPayload.v || sentPayload.w);
       else if (op === OP.STOP || op === OP.POWER) this.moving = false;
       const actual = await this.read();
-      if (!confirmCommand(actual, bytes, payload)) throw new Error(RESULT_MESSAGES[actual.result] || '当前状态与请求不一致，请重新读取');
+      if (!confirmCommand(actual, bytes, sentPayload)) throw new Error(RESULT_MESSAGES[actual.result] || '当前状态与请求不一致，请重新读取');
       this.message = op === OP.MOVE ? '' : '设置已确认';
       return true;
     } catch (error) {

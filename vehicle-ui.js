@@ -4,6 +4,8 @@ export class VehicleUI {
     this.$ = id => document.getElementById(id);
     this.view = {status:'idle', info:null, state:null};
     this.driving = false; this.timer = null; this.nx = 0; this.ny = 0; this.pointer = null;
+    this.motionGeneration = 0;
+    this.pumpTimer = null; this.lastMotionStartedAt = -Infinity;
     this.keys = new Set(); this.brightnessGesture = false;
     this.bind();
   }
@@ -56,19 +58,39 @@ export class VehicleUI {
   }
   clearMovement(sendStop) {
     const wasDriving = this.driving;
+    this.motionGeneration += 1;
     this.driving = false; this.nx = this.ny = 0; this.keys.clear(); this.pointer = null;
     clearInterval(this.timer); this.timer = null;
+    clearTimeout(this.pumpTimer); this.pumpTimer = null; this.lastMotionStartedAt = -Infinity;
     this.$('joystick-knob').style.transform = 'translate(0px,0px)';
     return sendStop && wasDriving && this.control?.available ? this.control.stop() : Promise.resolve(false);
   }
   push() {
     if (!this.driving || !this.canDrive()) { void this.clearMovement(false); return; }
     if (this.control.busy) return;
-    const vmax = Number(this.$('speed-limit').value) / 100;
-    void this.control.move({v:-this.ny*vmax, w:-this.nx*this.view.info.wmax,
-      mag:Math.min(1,Math.hypot(this.nx,this.ny)), vmax}).then(ok => {
-      if (!ok && this.driving) void this.clearMovement(false);
+    const wait = 100 - (performance.now() - this.lastMotionStartedAt);
+    if (wait > 0) { this.schedulePush(wait); return; }
+    this.lastMotionStartedAt = performance.now();
+    const generation = this.motionGeneration;
+    const control = this.control;
+    void control.move(() => {
+      if (!this.driving || generation !== this.motionGeneration || !this.canDrive()) return null;
+      const vmax = Number(this.$('speed-limit').value) / 100;
+      return {v:-this.ny*vmax, w:-this.nx*this.view.info.wmax,
+        mag:Math.min(1,Math.hypot(this.nx,this.ny)), vmax};
+    }).then(ok => {
+      // Busy/cancelled work is not an input release. An older completion also
+      // cannot clear a newer touch. Unknown/failed writes still stop motion.
+      if (!ok && this.driving && generation === this.motionGeneration &&
+          (!control.available || !control.state?.healthy || !control.state.owns)) void this.clearMovement(false);
+      if (ok && this.driving && generation === this.motionGeneration) {
+        this.schedulePush(Math.max(0, 100 - (performance.now() - this.lastMotionStartedAt)));
+      }
     });
+  }
+  schedulePush(delay) {
+    if (this.pumpTimer !== null) return;
+    this.pumpTimer = setTimeout(() => { this.pumpTimer = null; this.push(); }, delay);
   }
   begin() {
     if (!this.canDrive()) return;
@@ -100,7 +122,8 @@ export class VehicleUI {
   bind() {
     const $ = this.$;
     $('joystick').addEventListener('pointerdown', event => {
-      if (!this.canDrive() || this.control.busy || (event.pointerType === 'mouse' && event.button !== 0)) return;
+      if (!this.canDrive() || this.pointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+      this.motionGeneration += 1;
       event.preventDefault(); this.pointer = event.pointerId; this.keys.clear();
       $('joystick').setPointerCapture(event.pointerId);
       this.driving = true; this.movePointer(event); this.begin();
