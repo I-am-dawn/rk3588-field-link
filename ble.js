@@ -51,6 +51,7 @@ export class BluetoothConnection {
     this.generation = 0;
     this.timer = null;
     this.retiring = false;
+    this.connectRetireReason = '';
     this.foreground = true;
     this.state = { phase: 'idle', deviceName: '', message: '选择设备后点击连接。' };
     this.disconnected = () => {
@@ -62,7 +63,7 @@ export class BluetoothConnection {
         return;
       }
       if (this.state.phase === 'connecting') {
-        this.disconnect();
+        this.disconnect('蓝牙连接在建立过程中断开');
         return;
       }
       this.generation += 1;
@@ -190,15 +191,17 @@ export class BluetoothConnection {
         ['choosing', 'connecting', 'connected', 'suspended'].includes(this.state.phase)) return;
     const device = this.device;
     const generation = ++this.generation;
+    this.connectRetireReason = '';
     this.publish('connecting', '正在建立蓝牙连接，请保持页面在前台。');
     this.timer = this.setTimer(() => {
       if (generation !== this.generation) return;
       this.retiring = true;
+      this.connectRetireReason = '连接超时，未能建立 BLE 连接';
       this.generation += 1;
       this.timer = null;
       device.removeEventListener('gattserverdisconnected', this.disconnected);
       try { device.gatt.disconnect(); } catch { /* Connection may already be gone. */ }
-      this.publish('retiring', '连接超时，正在结束连接。长时间无响应时请重新打开页面。');
+      this.publish('retiring', `${this.connectRetireReason}。正在结束连接，长时间无响应时请重新打开页面。`);
     }, this.timeoutMs);
     try {
       const server = await device.gatt.connect();
@@ -217,14 +220,16 @@ export class BluetoothConnection {
       if (this.retiring) {
         this.retiring = false;
         device.addEventListener('gattserverdisconnected', this.disconnected);
-        this.publish('disconnected', '连接已结束，可重试。若设备没有 BLE 广播，将无法连接。');
+        const reason = this.connectRetireReason;
+        this.connectRetireReason = '';
+        this.publish('disconnected', `${reason}。旧连接已结束，可以重试。`);
       } else if (generation === this.generation) {
         this.clearDeadline();
       }
     }
   }
 
-  disconnect() {
+  disconnect(reason = '已取消本次连接') {
     if (this.retiring) return;
     const controlPending = this.control?.pendingOperation || this.initializingControl?.pendingOperation ||
       this.power?.pendingOperation || this.initializingPower?.pendingOperation;
@@ -241,7 +246,8 @@ export class BluetoothConnection {
     if (pending) {
       // A cancelled connect Promise must settle before reusing the same GATT device.
       this.retiring = true;
-      this.publish('retiring', '正在结束本次连接，请稍候。');
+      this.connectRetireReason = reason;
+      this.publish('retiring', `${reason}，正在结束连接，请稍候。`);
     } else {
       this.device?.addEventListener('gattserverdisconnected', this.disconnected);
       this.publish('disconnected', '已断开，可以手动重新连接。');
@@ -348,7 +354,7 @@ export class BluetoothConnection {
       try { device?.gatt?.disconnect(); } catch {}
       this.retiring = false;
       device?.addEventListener('gattserverdisconnected', this.disconnected);
-      this.publish('disconnected', '旧操作已结束，可以重新连接。');
+      this.publish('disconnected', `${message}；旧操作已结束，可以重新连接。`);
     };
     Promise.resolve(pending).then(finished,finished);
   }
