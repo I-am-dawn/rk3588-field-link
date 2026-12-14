@@ -36,6 +36,7 @@ export class VehicleControl {
   }
   async initialize() {
     const service = await this.operation(() => this.server.getPrimaryService(SERVICE_UUID));
+    this.service = service;
     this.serviceFound = true;
     const info = await this.operation(() => service.getCharacteristic(INFO_UUID));
     this.info = decodeInfo(await this.operation(() => info.readValue()));

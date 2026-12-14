@@ -14,7 +14,7 @@
 </head>
 <body>
   <main class="shell">
-    <header><h1>小希</h1><span class="version">v0.2.3</span></header>
+    <header><h1>小希</h1><span class="version">v0.3.0</span></header>
     <section class="connection-card" data-phase="idle" aria-label="蓝牙连接">
       <label for="device-select">蓝牙设备</label>
       <select id="device-select" aria-describedby="device-selection-note"><option value="">尚未选择</option></select>
@@ -42,6 +42,24 @@
         <input id="brightness" type="range" min="0" max="2" step="1" value="0" disabled>
         <div class="ticks"><span>0%</span><span>50%</span><span>100%</span></div>
       </div>
+    </section>
+    <section id="meter-panel" class="meter-card" aria-labelledby="meter-title">
+      <h2 id="meter-title">电量监测</h2>
+      <p id="meter-status" class="hint" role="status">连接RK后读取电量状态</p>
+      <dl class="meter-grid">
+        <div><dt>电压</dt><dd id="meter-voltage">—</dd></div>
+        <div><dt>电流</dt><dd id="meter-current">—</dd></div>
+        <div><dt>功率</dt><dd id="meter-power">—</dd></div>
+        <div><dt>累计电能消耗</dt><dd id="meter-energy">—</dd></div>
+      </dl>
+      <p id="meter-age" class="hint">尚无有效测量</p>
+      <h3>历史采样极值</h3>
+      <dl class="meter-history">
+        <div><dt>最高电压</dt><dd id="meter-voltage-high">—</dd></div>
+        <div><dt>最低电压</dt><dd id="meter-voltage-low">—</dd></div>
+        <div><dt>最大电流（绝对值）</dt><dd><span id="meter-current-high">—</span><small id="meter-current-direction"></small></dd></div>
+      </dl>
+      <p id="meter-history-note" class="hint">暂无历史记录</p>
     </section>
     <section class="offline-panel" aria-label="离线网页">
       <div><h2 id="offline-title">正在准备离线网页</h2><p id="offline-description">首次打开请保持网络连接。</p></div>

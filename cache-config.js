@@ -1,7 +1,7 @@
-export const VERSION = '0.2.3-20261211.1';
+export const VERSION = '0.3.0-20261214.1';
 export const CACHE_PREFIX = 'rk-field-link-';
 export const RESOURCES = Object.freeze([
-  './', './index.html', './styles.css', './app.js', './ble.js', './protocol.js', './controls.js', './vehicle-ui.js', './offline.js', './install.js',
+  './', './index.html', './styles.css', './app.js', './ble.js', './protocol.js', './controls.js', './vehicle-ui.js', './power-telemetry.js', './offline.js', './install.js',
   './cache-config.js', './cache-runtime.js', './sw.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ]);

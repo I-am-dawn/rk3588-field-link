@@ -2,6 +2,7 @@ import { BluetoothConnection } from './ble.js';
 import { prepareOffline } from './offline.js';
 import { PhoneInstall } from './install.js';
 import { VehicleUI } from './vehicle-ui.js';
+import { PowerUI } from './power-telemetry.js';
 
 const $ = id => document.getElementById(id);
 const primary = $('primary-action');
@@ -10,6 +11,8 @@ const picker = $('device-select');
 const card = document.querySelector('.connection-card');
 const supported = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const vehicle = new VehicleUI(() => connection);
+const power = new PowerUI();
+power.render({status:'idle',message:'连接RK后读取电量状态',data:null,live:false});
 
 const titles = { idle:'未连接', choosing:'正在选择设备', selected:'未连接',
   connecting:'正在连接', connected:'已连接', disconnected:'未连接',
@@ -51,7 +54,7 @@ function render(state) {
 }
 
 const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render,
-  onControl:value => vehicle.render(value) });
+  onControl:value => vehicle.render(value), onPower:value => power.render(value) });
 render(connection.state);
 if (supported) void connection.loadAuthorized();
 find.addEventListener('click', () => { void connection.choose(); });

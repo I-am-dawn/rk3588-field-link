@@ -1,5 +1,6 @@
 import { SERVICE_UUID } from './protocol.js';
 import { VehicleControl } from './controls.js';
+import { PowerTelemetry } from './power-telemetry.js';
 
 export const DEVICE_NAMES = Object.freeze(['BlueZ 5.62', 'L-45D9', 'L-F732']);
 const UNKNOWN_DEVICE_LABEL = '车辆蓝牙（待读取身份）';
@@ -24,13 +25,16 @@ export function connectionError(error, action = 'connect') {
 }
 
 export class BluetoothConnection {
-  constructor({ bluetooth, onChange = () => {}, onControl = () => {}, timeoutMs = 15000, controlTimeoutMs = 3000,
+  constructor({ bluetooth, onChange = () => {}, onControl = () => {}, onPower = () => {}, timeoutMs = 15000, controlTimeoutMs = 3000,
     setTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
     clearTimer = timer => globalThis.clearTimeout(timer) } = {}) {
     this.bluetooth = bluetooth;
     this.onChange = onChange;
     this.onControl = onControl;
+    this.onPower = onPower;
     this.control = null;
+    this.power = null;
+    this.initializingPower = null;
     this.initializingControl = null;
     this.controlStatus = 'idle';
     this.controlMessage = '';
@@ -51,7 +55,8 @@ export class BluetoothConnection {
     this.state = { phase: 'idle', deviceName: '', message: '选择设备后点击连接。' };
     this.disconnected = () => {
       if (this.retiring) return;
-      const pending = this.control?.pendingOperation || this.initializingControl?.pendingOperation;
+      const pending = this.control?.pendingOperation || this.initializingControl?.pendingOperation ||
+        this.power?.pendingOperation || this.initializingPower?.pendingOperation;
       if (pending) {
         this.retireControl('蓝牙连接已断开', pending);
         return;
@@ -221,7 +226,8 @@ export class BluetoothConnection {
 
   disconnect() {
     if (this.retiring) return;
-    const controlPending = this.control?.pendingOperation || this.initializingControl?.pendingOperation;
+    const controlPending = this.control?.pendingOperation || this.initializingControl?.pendingOperation ||
+      this.power?.pendingOperation || this.initializingPower?.pendingOperation;
     if (controlPending) {
       this.retireControl('已断开蓝牙连接', controlPending);
       return;
@@ -245,6 +251,8 @@ export class BluetoothConnection {
   setForeground(visible) {
     this.foreground = visible;
     this.control?.setForeground(visible);
+    this.power?.setForeground(visible);
+    this.initializingPower?.setForeground(visible);
     if (!visible && this.state.phase === 'connected') {
       this.publish('suspended', '页面已转入后台，返回后重新检查连接。');
     } else if (visible && this.state.phase === 'suspended') {
@@ -255,6 +263,13 @@ export class BluetoothConnection {
   }
 
   clearControl() {
+    const oldPower = this.power || this.initializingPower;
+    this.power?.close();
+    this.initializingPower?.close();
+    this.power = null;
+    this.initializingPower = null;
+    if (oldPower) this.onPower({status:'disconnected',message:'手机与RK连接已断开',
+      data:oldPower.data,live:false,ageMs:null,stalled:true,foreground:this.foreground});
     this.control?.close();
     this.initializingControl?.close();
     this.control = null;
@@ -275,7 +290,8 @@ export class BluetoothConnection {
         this.onControl({ status:'checking', message, info:null, state:null });
       },
       onChange:value => {
-        if (generation !== this.generation) return;
+        // Optional telemetry setup is serialized before controls become ready.
+        if (generation !== this.generation || this.control !== client) return;
         this.onControl({ status:'ready', ...value });
       },
       onFatal:(message,pending) => {
@@ -287,6 +303,18 @@ export class BluetoothConnection {
     try {
       await client.initialize();
       if (generation !== this.generation) { client.close(); return; }
+      const power = new PowerTelemetry({
+        valid:() => generation === this.generation && server.connected,
+        onChange:value => { if (generation === this.generation) this.onPower(value); },
+      });
+      power.setForeground(this.foreground);
+      this.initializingPower = power;
+      // Missing/failed telemetry never fails the vehicle service. A browser GATT
+      // Promise cannot be cancelled, so controls wait until actual settlement.
+      await power.initialize(client.service);
+      if (generation !== this.generation) { power.close(); client.close(); return; }
+      this.power = power;
+      this.initializingPower = null;
       this.control = client;
       this.controlStatus = 'ready';
       client.emit();
