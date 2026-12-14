@@ -1,3 +1,5 @@
+const BRIGHTNESS_LABELS = ['关', '弱', '强'];
+
 export class VehicleUI {
   constructor(getConnection) {
     this.getConnection = getConnection;
@@ -45,7 +47,8 @@ export class VehicleUI {
     const pwmReady = enabled && state.pwmPresent && state.pwmEnabled && state.pwmHz === 40 && state.level !== null;
     $('brightness').disabled = !pwmReady || value.busy;
     if (!this.brightnessGesture) {
-      $('brightness-value').textContent = pwmReady ? `${[0,50,100][state.level]}%` : '未知';
+      $('brightness-value').textContent = pwmReady ? BRIGHTNESS_LABELS[state.level] : '未知';
+      $('brightness').setAttribute('aria-valuetext', pwmReady ? BRIGHTNESS_LABELS[state.level] : '未知');
       if (pwmReady) $('brightness').value = String(state.level);
     }
     $('vehicle-message').textContent = value.message || (!state?.healthy ? '控制状态不可用' : !state.owns ? '其他客户端正在控制' : '');
@@ -157,7 +160,12 @@ export class VehicleUI {
       if (this.control?.available) void this.control.setPower(wanted);
     });
     $('brightness').addEventListener('pointerdown', () => { this.brightnessGesture = true; });
-    $('brightness').addEventListener('input', () => { this.brightnessGesture = true; $('brightness-value').textContent = `${[0,50,100][Number($('brightness').value)]}%（预览）`; });
+    $('brightness').addEventListener('input', () => {
+      this.brightnessGesture = true;
+      const label = BRIGHTNESS_LABELS[Number($('brightness').value)];
+      $('brightness-value').textContent = `${label}（预览）`;
+      $('brightness').setAttribute('aria-valuetext', label);
+    });
     $('brightness').addEventListener('change', () => {
       this.brightnessGesture = false;
       if (this.control?.available) void this.control.setLevel(Number($('brightness').value));
