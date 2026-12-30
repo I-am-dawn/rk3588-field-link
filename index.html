@@ -14,7 +14,7 @@
 </head>
 <body>
   <main class="shell">
-    <header><h1>小希</h1><span class="version">v0.5.1</span></header>
+    <header><h1>小希</h1><span class="version">v0.5.2</span></header>
     <section class="connection-card" data-phase="idle" aria-label="蓝牙连接">
       <label for="device-select">蓝牙设备</label>
       <select id="device-select" aria-describedby="device-selection-note"><option value="">尚未选择</option></select>
@@ -37,14 +37,8 @@
         <p class="motion-help">拖动摇杆行驶 · 松手停止 · WASD / 方向键</p>
         <div class="control-row"><label for="speed-limit">限速</label><output id="speed-value" for="speed-limit">0.20 m/s</output></div>
         <input id="speed-limit" type="range" min="10" max="60" step="1" value="20" disabled>
-        <button id="vehicle-stop" class="button stop" type="button" disabled>停止</button>
-        <div class="action-row">
-          <button id="vehicle-park" class="button secondary park" type="button" aria-describedby="management-guidance" disabled>停车</button>
-          <button id="vehicle-fault-reset" class="button secondary" type="button" disabled>清除错误码</button>
-          <button id="vehicle-restart" class="button secondary" type="button" aria-describedby="management-guidance" disabled>重启</button>
-        </div>
-        <p id="management-message" class="hint" role="status"></p>
-        <p id="management-guidance" class="management-guidance">解除停车和重启的板端蓝牙接口尚未开放，本页有控制权时也无法执行。局域网网页操作需要先由该页面取得控制权。<strong>局域网解除停车后，原有自动跟随可能恢复，小车可能移动；系统不会因此自动切换到手动模式。</strong>重启会影响控制节点，并可能清除故障。</p>
+        <button id="vehicle-fault-reset" class="button secondary fault-reset" type="button" disabled>清除错误码</button>
+        <p id="management-message" class="hint" role="status">清除错误码前需确认车辆已驻车。</p>
         <div class="vehicle-status">
           <p id="motion-state">请求速度：未知</p>
           <p id="vehicle-diagnostic" role="status">车辆状态：未知</p>
