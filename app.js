@@ -56,7 +56,8 @@ function render(state) {
 const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, locks:navigator.locks, onChange:render,
   onControl:value => vehicle.render(value), onPower:value => power.render(value) });
 render(connection.state);
-if (supported) void connection.loadAuthorized();
+connection.setForeground(!document.hidden);
+if (supported && !document.hidden) void connection.loadAuthorized();
 find.addEventListener('click', () => { void connection.choose(); });
 primary.addEventListener('click', async () => {
   if (connection.state.phase === 'connected') {

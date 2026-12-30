@@ -128,17 +128,48 @@ export class BluetoothConnection {
 
   async loadAuthorized() {
     if (typeof this.bluetooth?.getDevices !== 'function') return;
+    // A late permission inventory must never override a user selection,
+    // chooser, connect attempt, disconnect or a newer inventory request.
+    const generation = this.generation;
+    const request = this.inventoryRequest = (this.inventoryRequest || 0) + 1;
     try {
       // Permission inventory only. This neither scans nor opens a GATT connection.
       const devices = await this.bluetooth.getDevices();
-      for (const device of devices) this.remember(device);
+      if (request !== this.inventoryRequest || generation !== this.generation) return;
+      // Reconcile unselected inventory entries with the current grant list.
+      // Never replace/remove the active object: Chrome event listeners and
+      // a pending GATT operation belong to that specific BluetoothDevice.
+      const inventoryKeys = new Set();
+      for (const device of devices) {
+        const key = this.remember(device);
+        if (!key || inventoryKeys.has(key)) continue;
+        inventoryKeys.add(key);
+        if (key !== this.selectedKey) this.devices.set(key, device);
+      }
+      for (const key of this.devices.keys()) {
+        if (key !== this.selectedKey && !inventoryKeys.has(key)) this.devices.delete(key);
+      }
+      const targetKeys = [...inventoryKeys].filter(key => this.devices.get(key)?.name === 'L-F732');
+      if (generation === this.generation && this.foreground && !this.retiring &&
+          !this.device && this.state.phase === 'idle') {
+        const targets = [...targetKeys];
+        if (targets.length) {
+          // Selection follows the current authorization inventory order; it
+          // never initiates a connection and Info identity is still checked.
+          const message = targets.length > 1
+            ? '已预选 L-F732。发现多个同名设备，请核对列表后点击连接。'
+            : '已选择之前授权的 L-F732，点击连接即可。';
+          this.selectAuthorized(targets[0], message);
+          return;
+        }
+      }
       this.publish(this.state.phase, this.state.message);
     } catch {
       // Some browsers expose getDevices but deny it. The system chooser still works.
     }
   }
 
-  selectAuthorized(key) {
+  selectAuthorized(key, message = '已选择设备。核对名称后，再点击“连接此设备”。') {
     if (!this.canSelect()) return false;
     const device = this.devices.get(key);
     if (!device?.gatt || (!DEVICE_NAMES.includes(device.name) && !this.chosenByThisPage(device))) return false;
@@ -147,7 +178,7 @@ export class BluetoothConnection {
     this.device = device;
     this.selectedKey = key;
     device.addEventListener('gattserverdisconnected', this.disconnected);
-    this.publish('selected', '已选择设备。核对名称后，再点击“连接此设备”。');
+    this.publish('selected', message);
     return true;
   }
 
@@ -283,6 +314,7 @@ export class BluetoothConnection {
   }
 
   setForeground(visible) {
+    const wasForeground = this.foreground;
     this.foreground = visible;
     this.control?.setForeground(visible);
     this.power?.setForeground(visible);
@@ -293,6 +325,8 @@ export class BluetoothConnection {
       this.publish(this.device?.gatt?.connected ? 'connected' : 'disconnected',
         this.device?.gatt?.connected ? '已返回前台，蓝牙连接仍在。' : '蓝牙连接已断开，可以手动重新连接。');
       if (this.device?.gatt?.connected) void this.control?.refresh();
+    } else if (visible && !wasForeground && !this.device && this.state.phase === 'idle') {
+      void this.loadAuthorized();
     }
   }
 
