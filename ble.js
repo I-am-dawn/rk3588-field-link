@@ -25,10 +25,12 @@ export function connectionError(error, action = 'connect') {
 }
 
 export class BluetoothConnection {
-  constructor({ bluetooth, onChange = () => {}, onControl = () => {}, onPower = () => {}, timeoutMs = 15000, controlTimeoutMs = 3000,
+  constructor({ bluetooth, locks, onChange = () => {}, onControl = () => {}, onPower = () => {}, timeoutMs = 15000, controlTimeoutMs = 3000,
     setTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
     clearTimer = timer => globalThis.clearTimeout(timer) } = {}) {
     this.bluetooth = bluetooth;
+    this.locks = locks;
+    this.releaseTab = null;
     this.onChange = onChange;
     this.onControl = onControl;
     this.onPower = onPower;
@@ -74,6 +76,10 @@ export class BluetoothConnection {
   }
 
   publish(phase, message) {
+    if (this.releaseTab && !['connecting','connected','suspended','retiring'].includes(phase)) {
+      this.releaseTab();
+      this.releaseTab = null;
+    }
     const counts = new Map();
     for (const device of this.devices.values()) {
       const label = deviceLabel(device);
@@ -193,6 +199,26 @@ export class BluetoothConnection {
     const generation = ++this.generation;
     this.connectRetireReason = '';
     this.publish('connecting', '正在建立蓝牙连接，请保持页面在前台。');
+    // Two windows on one phone share a BLE identity. Prevent the second
+    // window from opening the same GATT link or disconnecting its owner.
+    if (this.locks?.request) {
+      try {
+        const held = await new Promise((resolve,reject) => {
+          this.locks.request('xiaoxi-gatt-' + (device.id || SERVICE_UUID), {ifAvailable:true}, lock => {
+            if (!lock || generation !== this.generation) { resolve(false); return; }
+            return new Promise(release => { this.releaseTab = release; resolve(true); });
+          }).catch(reject);
+        });
+        if (generation !== this.generation) return;
+        if (!held) {
+          this.publish('error', '另一个小希窗口已连接此设备，请返回该窗口或先断开连接。');
+          return;
+        }
+      } catch {
+        if (generation === this.generation) this.publish('error', '无法确认设备是否已在其他窗口连接，请重试。');
+        return;
+      }
+    }
     this.timer = this.setTimer(() => {
       if (generation !== this.generation) return;
       this.retiring = true;
@@ -237,12 +263,14 @@ export class BluetoothConnection {
       this.retireControl('已断开蓝牙连接', controlPending);
       return;
     }
-    const pending = this.state.phase === 'connecting';
+    const pending = this.state.phase === 'connecting' && this.timer !== null;
     this.generation += 1;
     this.clearControl();
     this.clearDeadline();
     this.device?.removeEventListener('gattserverdisconnected', this.disconnected);
-    try { this.device?.gatt?.disconnect(); } catch { /* Already disconnected. */ }
+    if (!this.locks?.request || this.releaseTab) {
+      try { this.device?.gatt?.disconnect(); } catch { /* Already disconnected. */ }
+    }
     if (pending) {
       // A cancelled connect Promise must settle before reusing the same GATT device.
       this.retiring = true;
@@ -321,6 +349,7 @@ export class BluetoothConnection {
       if (generation !== this.generation) { power.close(); client.close(); return; }
       this.power = power;
       this.initializingPower = null;
+      client.setForeground(this.foreground);
       this.control = client;
       this.controlStatus = 'ready';
       client.emit();

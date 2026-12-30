@@ -53,7 +53,7 @@ function render(state) {
   vehicle.connectionChanged(state.phase);
 }
 
-const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, onChange:render,
+const connection = new BluetoothConnection({ bluetooth:navigator.bluetooth, locks:navigator.locks, onChange:render,
   onControl:value => vehicle.render(value), onPower:value => power.render(value) });
 render(connection.state);
 if (supported) void connection.loadAuthorized();

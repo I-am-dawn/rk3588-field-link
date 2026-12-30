@@ -1,17 +1,27 @@
 import { SERVICE_UUID, CONTROL_UUID, STATE_UUID, INFO_UUID, DIAGNOSTIC_UUID, OP,
   decodeInfo, decodeState, decodeDiagnostic, encodeCommand, confirmCommand, RESULT_MESSAGES } from './protocol.js';
 
+// The shared server lease expires after three seconds. Disable local actions
+// earlier if a background suspension or a slow read prevented renewal.
+const STATE_TTL_MS = 2000;
+
 export class VehicleControl {
   constructor({ server, valid = () => true, onChange = () => {}, onFatal = () => {}, onProgress = () => {}, timeoutMs = 3000,
     now = () => performance.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = id => clearTimeout(id) }) {
     Object.assign(this, { server, valid, onChange, onFatal, onProgress, timeoutMs, now, setTimer, clearTimer });
-    this.closed = false; this.busy = false; this.foreground = true; this.stopRequested = false;
+    this.closed = false; this.busy = false; this.foreground = true; this.stopRequested = 0;
+    this.visibilityGeneration = 0; this.readGeneration = -1; this.stateAt = -Infinity;
     this.pendingOperation = null;
     this.info = null; this.state = null; this.message = ''; this.moving = false;
     this.diagnostic = null; this.diagnosticAt = null; this.diagnosticMode = 'pending';
     this.lastAction = null;
   }
   get available() { return !this.closed && this.valid(); }
+  get stateFresh() {
+    const age = this.now() - this.stateAt;
+    return this.available && this.foreground && this.readGeneration === this.visibilityGeneration &&
+      this.state !== null && age >= 0 && age <= STATE_TTL_MS;
+  }
   emit() { if (this.available) this.onChange({ info:this.info, state:this.state, busy:this.busy, message:this.message,
     diagnostic:this.diagnostic, diagnosticMode:this.diagnosticMode, diagnosticAt:this.diagnosticAt, lastAction:this.lastAction }); }
   async operation(action, timeoutMs = this.timeoutMs) {
@@ -62,15 +72,25 @@ export class VehicleControl {
     return this;
   }
   async read(timeoutMs) {
+    const started = this.now(), generation = this.visibilityGeneration;
     const value = decodeState(await this.operation(() => this.stateCharacteristic.readValue(), timeoutMs));
+    if (!value.owns || value.token !== this.state?.token) {
+      this.moving = false; this.lastAction = null; this.stopRequested = 0;
+    }
     this.state = value;
+    this.stateAt = started;
     this.readAt = this.now();
+    this.readGeneration = generation;
     return value;
   }
   async refresh({initial = false} = {}) {
     if (!this.available || this.busy || !this.foreground) return false;
     this.busy = true;
-    try { await this.read(initial ? 30000 : this.timeoutMs); this.message = this.state.result === 4 ? RESULT_MESSAGES[4] : ''; return true; }
+    try {
+      await this.read(initial ? 30000 : this.timeoutMs);
+      this.message = this.state.result === 4 && this.state.owns ? '当前操作繁忙，请查看车辆状态' : '';
+      return true;
+    }
     catch (error) { this.state = null; this.lastError = error; this.message = error.message; return false; }
     finally { this.busy = false; this.emit(); this.drainStop(); }
   }
@@ -91,14 +111,18 @@ export class VehicleControl {
     this.diagnostic = decodeDiagnostic(raw); this.diagnosticAt = this.now();
     this.diagnosticMode = 'available';
   }
-  async send(op, payload = {}) {
-    if (!this.available || (op !== OP.STOP && !this.foreground)) return false;
+  async send(op, payload = {}, queuedStop = 0) {
+    // A gesture belongs to the lease displayed when it started. A preflight
+    // state read can return a new token; never replay that gesture on it.
+    const token = this.state?.token, generation = this.visibilityGeneration;
+    const releasing = op === OP.STOP && queuedStop === token;
+    if (!this.available || !token || !this.state.owns || (!releasing && !this.stateFresh)) return false;
     if (this.busy) {
-      if (op === OP.STOP) this.stopRequested = true;
+      if (op === OP.STOP) this.stopRequested = token;
       return false;
     }
     this.busy = true; this.message = '';
-    if (op === OP.STOP) this.stopRequested = false;
+    if (op === OP.STOP) this.stopRequested = 0;
     this.emit();
     try {
       // A confirmed read also carries the next sequence/challenge. Reuse it
@@ -106,18 +130,22 @@ export class VehicleControl {
       const reusable = op === OP.MOVE && this.state?.healthy && this.state.owns && this.state.token &&
         this.now() - this.readAt >= 0 && this.now() - this.readAt <= 80;
       const state = reusable ? this.state : await this.read();
+      if (!state.owns || state.token !== token || this.now() - this.stateAt > STATE_TTL_MS) {
+        this.message = '控制权已变更，请重新操作';
+        return false;
+      }
       if (this.stopRequested && op === OP.MOVE) return false;
       if (op === OP.MOVE && !state.healthy) throw new Error('板端状态不可用，请稍后重试');
       if (op === OP.PWM && !(state.pwmPresent && state.pwmEnabled && state.pwmHz === 45 && state.level !== null))
         throw new Error('灯光状态不可用');
       if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op) && this.diagnosticMode !== 'available')
         throw new Error('板端未提供此功能');
-      if (!state.owns || !state.token) throw new Error(RESULT_MESSAGES[4]);
       let bytes, sentPayload;
       const sent = await this.operation(async () => {
         // Resolve held input at the actual write boundary. A release or STOP
         // during a slow state read must not dispatch an obsolete MOVE.
-        if (op === OP.MOVE && (this.stopRequested || !this.foreground)) return false;
+        if (op !== OP.STOP && (generation !== this.visibilityGeneration || !this.foreground)) return false;
+        if (op === OP.MOVE && this.stopRequested) return false;
         sentPayload = typeof payload === 'function' ? payload() : payload;
         if (op === OP.MOVE && !sentPayload) return false;
         if (this.now() - this.readAt > 200) throw new Error('请求已过期，请重新操作');
@@ -157,10 +185,11 @@ export class VehicleControl {
     }
   }
   drainStop() {
-    if (this.stopRequested && this.available) {
-      this.stopRequested = false;
-      void this.send(OP.STOP);
-    }
+    const token = this.stopRequested;
+    this.stopRequested = 0;
+    // A release requested just before going into the background still needs
+    // to stop the original owner. send() verifies that token again after IO.
+    if (token && token === this.state?.token) void this.send(OP.STOP, {}, token);
   }
   move(payload) { return this.send(OP.MOVE, payload); }
   stop() { this.moving = false; return this.send(OP.STOP); }
@@ -169,7 +198,10 @@ export class VehicleControl {
   setPark(on) { return this.send(OP.PARK, {on}); }
   clearFault() { return this.send(OP.FAULT_RESET); }
   restart() { return this.send(OP.RESTART); }
-  setForeground(visible) { this.foreground = visible; }
-  close() { this.closed = true; this.stopRequested = false; this.moving = false; this.state = null;
+  setForeground(visible) {
+    if (this.foreground !== visible) this.visibilityGeneration++;
+    this.foreground = visible;
+  }
+  close() { this.closed = true; this.stopRequested = 0; this.moving = false; this.state = null;
     this.diagnostic = null; this.diagnosticAt = null; }
 }

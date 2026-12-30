@@ -14,7 +14,7 @@
 </head>
 <body>
   <main class="shell">
-    <header><h1>小希</h1><span class="version">v0.4.0</span></header>
+    <header><h1>小希</h1><span class="version">v0.5.0</span></header>
     <section class="connection-card" data-phase="idle" aria-label="蓝牙连接">
       <label for="device-select">蓝牙设备</label>
       <select id="device-select" aria-describedby="device-selection-note"><option value="">尚未选择</option></select>
@@ -27,21 +27,27 @@
       <div class="compatibility" id="compatibility" role="alert" hidden></div>
     </section>
     <section id="vehicle-controls" class="vehicle-card" aria-label="车辆控制" hidden>
-      <h2>AGV 摇杆遥控</h2>
+      <div class="vehicle-heading">
+        <h2>车辆控制</h2>
+        <span id="control-access" role="status" data-access="pending">确认中</span>
+      </div>
       <p id="vehicle-message" class="hint" role="status">正在读取状态…</p>
       <div id="motion-controls">
-        <div id="joystick" class="joystick" role="button" tabindex="0" aria-label="按住拖动行驶，松手停止" aria-disabled="true"><span id="joystick-knob"></span></div>
-        <div class="speed-row"><label for="speed-limit">限速</label><input id="speed-limit" type="range" min="10" max="60" step="1" value="20" disabled><output id="speed-value">0.20 m/s</output></div>
+        <div id="joystick" class="joystick" role="button" tabindex="-1" aria-label="按住拖动行驶，松手停止" aria-describedby="control-access vehicle-message" aria-disabled="true"><span id="joystick-knob"></span></div>
+        <p class="motion-help">拖动摇杆行驶 · 松手停止 · WASD / 方向键</p>
+        <div class="control-row"><label for="speed-limit">限速</label><output id="speed-value" for="speed-limit">0.20 m/s</output></div>
+        <input id="speed-limit" type="range" min="10" max="60" step="1" value="20" disabled>
+        <button id="vehicle-stop" class="button stop" type="button" disabled>停止</button>
         <div class="action-row">
-          <button id="vehicle-stop" class="vehicle-action stop" type="button" disabled>停</button>
-          <button id="vehicle-park" class="vehicle-action park" type="button" disabled>停车</button>
-          <button id="vehicle-fault-reset" class="vehicle-action fault" type="button" disabled>清除错误码</button>
-          <button id="vehicle-restart" class="vehicle-action restart" type="button" disabled>重启</button>
+          <button id="vehicle-park" class="button secondary park" type="button" disabled>停车</button>
+          <button id="vehicle-fault-reset" class="button secondary" type="button" disabled>清除错误码</button>
+          <button id="vehicle-restart" class="button secondary" type="button" disabled>重启</button>
         </div>
-        <p id="motion-state" class="vehicle-status">请求速度：未知</p>
-        <p id="vehicle-diagnostic" class="vehicle-status" role="status">车辆状态：未知</p>
-        <p id="management-message" class="vehicle-status" role="status"></p>
-        <p class="motion-help">拖动摇杆行驶 · 松手请求停止 · WASD / 方向键</p>
+        <p id="management-message" class="hint" role="status"></p>
+        <div class="vehicle-status">
+          <p id="motion-state">请求速度：未知</p>
+          <p id="vehicle-diagnostic" role="status">车辆状态：未知</p>
+        </div>
       </div>
       <div id="pwm-controls" class="pwm-controls">
         <div class="control-row"><label for="brightness">亮度</label><output id="brightness-value">未知</output></div>
