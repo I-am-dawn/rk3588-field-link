@@ -72,14 +72,14 @@ export class VehicleUI {
       : value.diagnosticMode === 'absent' ? '板端未提供驻车及故障状态，禁止行驶' : '车辆状态：未知或已过期';
     const park = $('vehicle-park');
     park.textContent = fresh && d.parked ? '解除停车' : '停车';
-    park.title = fresh && d.parked ? '车辆已驻车，解除停车暂不可用' : '请求驻车';
+    park.title = fresh && d.parked ? '板端蓝牙接口尚未开放解除停车' : '请求驻车';
     park.classList.toggle('active', Boolean(fresh && d.parked));
     park.disabled = !owner || !fresh || d.parked || d.managementBusy || value.busy;
     $('vehicle-fault-reset').disabled = !fresh || !d.fault || !d.parked || d.estop || d.managementBusy || state?.active !== false ||
       value.busy || !owner;
     // Existing board services cannot safely revoke a delayed restart or unpark.
     $('vehicle-restart').disabled = true;
-    $('vehicle-restart').title = '当前板端服务无法保证安全停稳，暂不可用';
+    $('vehicle-restart').title = '板端蓝牙接口尚未开放重启';
     const last = value.lastAction;
     $('management-message').textContent = last
       ? fresh && d.actionSeq === last.seq && d.actionOp === last.op
@@ -87,7 +87,9 @@ export class VehicleUI {
         : '操作结果尚未确认'
       : value.diagnosticMode === 'absent' ? '当前板端不支持驻车、清故障及重启控制'
         : fresh && d.fault && !d.parked ? '清故障前请先停车驻车'
-        : '解除停车与重启暂不可用';
+        : owner ? '本页有控制权；解除停车与重启的蓝牙接口仍未开放。'
+        : viewer ? '本页仅查看；控制权由其他页面持有。'
+        : '尚未确认控制权，操作已锁定。';
     const pwmKnown = Boolean(this.control?.stateFresh && state?.pwmPresent &&
       state.pwmEnabled && state.pwmHz === 45 && state.level !== null);
     const pwmReady = owner && pwmKnown && (fresh ? d.pwmReady : value.diagnosticMode === 'absent' && state.healthy);

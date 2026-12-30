@@ -24,6 +24,8 @@
 .action-row .park.active { background:#eef1ee; color:#536257; opacity:1 }
 .vehicle-card button:disabled { background:#f5f7f5; color:#76857b; border-color:#dce4de!important; opacity:1 }
 #management-message { margin:8px 0 14px; color:#657669 }
+.management-guidance { margin:0 0 14px; padding:11px 12px; border:1px solid #e1c996; border-radius:9px; background:#fff8e9; color:#69512d; font-size:12px; line-height:1.7 }
+.management-guidance strong { display:block; margin-top:5px; color:#8a3c2b }
 .vehicle-status { color:#465e50; font-size:13px; line-height:1.7; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
 .vehicle-status p { margin:4px 0 0 }
 @media(max-width:400px) {
