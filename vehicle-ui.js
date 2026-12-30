@@ -34,6 +34,13 @@ export class VehicleUI {
       this.diagnosticFresh() && this.view.diagnostic.motionAllowed &&
       !document.hidden && this.connection.foreground && this.control?.available);
   }
+  canReleasePark() {
+    const d = this.view.diagnostic;
+    return Boolean(this.hasControl() && !document.hidden && this.connection.foreground &&
+      (this.view.info?.capabilities & 1) && this.diagnosticFresh() &&
+      d.parked && !d.fault && !d.estop && !d.managementBusy &&
+      this.view.state?.active === false && !this.view.busy && !this.control?.busy);
+  }
   render(value) {
     const oldToken = this.view.state?.token;
     this.view = value;
@@ -71,10 +78,11 @@ export class VehicleUI {
       : value.diagnosticMode === 'absent' ? '板端未提供驻车及故障状态，禁止行驶' : '车辆状态：未知或已过期';
     $('vehicle-fault-reset').disabled = !fresh || !d.fault || !d.parked || d.estop || d.managementBusy || state?.active !== false ||
       value.busy || !owner;
+    $('vehicle-release-park').disabled = !this.canReleasePark();
     const last = value.lastAction;
     $('management-message').textContent = last
       ? fresh && d.actionSeq === last.seq && d.actionOp === last.op
-        ? `操作${ACTION_RESULT[d.actionResult]}${d.actionResult === 2 && last.op === 6 ? '，请检查驻车状态' : ''}`
+        ? `${last.op === 5 ? '解除驻车' : '操作'}${ACTION_RESULT[d.actionResult]}${d.actionResult === 2 && last.op === 5 ? '（软件状态）' : d.actionResult === 2 && last.op === 6 ? '，请检查驻车状态' : ''}`
         : '操作结果尚未确认'
       : value.diagnosticMode === 'absent' ? '当前板端无法确认清故障状态'
         : fresh && d.fault && !d.parked ? '清故障前请先停车驻车'
@@ -196,6 +204,15 @@ export class VehicleUI {
     window.addEventListener('focusin', event => { if (this.formTarget(event)) void this.clearMovement(true); });
     window.addEventListener('blur', () => { void this.clearMovement(true); });
     $('speed-limit').addEventListener('input', () => { $('speed-value').textContent = `${(Number($('speed-limit').value)/100).toFixed(2)} m/s`; });
+    $('vehicle-release-park').addEventListener('click', async () => {
+      if (!this.canReleasePark()) return;
+      const token = this.view.state.token;
+      if (!window.confirm('解除驻车后，自动跟随等已启用的控制可能使小车移动。确认解除驻车？')) return;
+      if (!this.canReleasePark() || this.view.state.token !== token) return;
+      void this.clearMovement(false);
+      if (this.control?.available) await this.control.setPark(false);
+      void this.control?.refreshDiagnostic();
+    });
     $('vehicle-fault-reset').addEventListener('click', async () => {
       if ($('vehicle-fault-reset').disabled || !this.hasControl() || !this.diagnosticFresh()) return;
       if (!window.confirm('先驻车再清除故障，完成后仍保持驻车。确认继续？')) return;
