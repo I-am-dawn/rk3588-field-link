@@ -154,6 +154,16 @@ export class VehicleControl {
         return true;
       });
       if (!sent) return false;
+      if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op)) {
+        this.lastAction = {op, seq:new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(2,true),
+          ...(op === OP.PARK ? {on:Boolean(sentPayload.on)} : {})};
+      }
+      // Restart tears down the HTTP web process. A state read immediately
+      // after the GATT write can fail even though the trigger was accepted.
+      if (op === OP.RESTART) {
+        this.message = '已触发重启，结果待确认';
+        return true;
+      }
       if (op === OP.MOVE) this.moving = Boolean(sentPayload.v || sentPayload.w);
       else if (op === OP.STOP || op === OP.POWER) this.moving = false;
       const actual = await this.read();
@@ -168,8 +178,10 @@ export class VehicleControl {
           throw error;
         }
       }
-      if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op))
-        this.lastAction = {op, seq:new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(2,true)};
+      if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op)) {
+        this.lastAction = {op, seq:new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(2,true),
+          ...(op === OP.PARK ? {on:Boolean(sentPayload.on)} : {})};
+      }
       this.message = op === OP.MOVE ? '' : this.lastAction?.seq === actual.seq && this.lastAction?.op === op
         ? '请求已发送，等待板端确认' : '设置已确认';
       return true;

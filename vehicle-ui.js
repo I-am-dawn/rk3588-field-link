@@ -41,6 +41,20 @@ export class VehicleUI {
       d.parked && !d.fault && !d.estop && !d.managementBusy &&
       this.view.state?.active === false && !this.view.busy && !this.control?.busy);
   }
+  canPark() {
+    const d = this.view.diagnostic;
+    return Boolean(this.hasControl() && !document.hidden && this.connection.foreground &&
+      (this.view.info?.capabilities & 1) && this.diagnosticFresh() &&
+      !d.parked && !d.estop && !d.managementBusy &&
+      !this.view.busy && !this.control?.busy);
+  }
+  canRestart() {
+    const d = this.view.diagnostic;
+    return Boolean(this.hasControl() && !document.hidden && this.connection.foreground &&
+      (this.view.info?.capabilities & 1) && this.diagnosticFresh() &&
+      d.parked && !d.estop && !d.managementBusy && this.view.state?.active === false &&
+      !this.view.busy && !this.control?.busy);
+  }
   render(value) {
     const oldToken = this.view.state?.token;
     this.view = value;
@@ -79,14 +93,16 @@ export class VehicleUI {
     $('vehicle-fault-reset').disabled = !fresh || !d.fault || !d.parked || d.estop || d.managementBusy || state?.active !== false ||
       value.busy || !owner;
     $('vehicle-release-park').disabled = !this.canReleasePark();
+    $('vehicle-park').disabled = !this.canPark();
+    $('vehicle-restart').disabled = !this.canRestart();
     const last = value.lastAction;
     $('management-message').textContent = last
       ? fresh && d.actionSeq === last.seq && d.actionOp === last.op
-        ? `${last.op === 5 ? '解除驻车' : '操作'}${ACTION_RESULT[d.actionResult]}${d.actionResult === 2 && last.op === 5 ? '（软件状态）' : d.actionResult === 2 && last.op === 6 ? '，请检查驻车状态' : ''}`
+        ? `${last.op === 5 ? (last.on === true ? '停车' : '解除驻车') : '操作'}${ACTION_RESULT[d.actionResult]}${d.actionResult === 2 && last.op === 5 ? '（软件状态）' : d.actionResult === 2 && last.op === 6 ? '，请检查驻车状态' : ''}`
         : '操作结果尚未确认'
       : value.diagnosticMode === 'absent' ? '当前板端无法确认清故障状态'
         : fresh && d.fault && !d.parked ? '清故障前请先停车驻车'
-        : owner ? '清除错误码前需确认车辆已驻车。'
+        : owner ? (fresh && !d.parked ? '可停车或清除错误码前先确认车辆已驻车。' : '清除错误码前需确认车辆已驻车。')
         : viewer ? '本页仅查看；控制权由其他页面持有。'
         : '尚未确认控制权，操作已锁定。';
     const pwmKnown = Boolean(this.control?.stateFresh && state?.pwmPresent &&
@@ -211,6 +227,24 @@ export class VehicleUI {
       if (!this.canReleasePark() || this.view.state.token !== token) return;
       void this.clearMovement(false);
       if (this.control?.available) await this.control.setPark(false);
+      void this.control?.refreshDiagnostic();
+    });
+    $('vehicle-park').addEventListener('click', async () => {
+      if (!this.canPark()) return;
+      const token = this.view.state.token;
+      if (!window.confirm('停车将清除当前运动指令并锁存驻车。确认停车？')) return;
+      if (!this.canPark() || this.view.state.token !== token) return;
+      void this.clearMovement(false);
+      if (this.control?.available) await this.control.setPark(true);
+      void this.control?.refreshDiagnostic();
+    });
+    $('vehicle-restart').addEventListener('click', async () => {
+      if (!this.canRestart()) return;
+      const token = this.view.state.token;
+      if (!window.confirm('重启将重启局域网网页、视觉、雷达和控制节点，并会尝试清除故障。触发后请查看车辆状态确认结果。确认重启？')) return;
+      if (!this.canRestart() || this.view.state.token !== token) return;
+      void this.clearMovement(false);
+      if (this.control?.available) await this.control.restart();
       void this.control?.refreshDiagnostic();
     });
     $('vehicle-fault-reset').addEventListener('click', async () => {

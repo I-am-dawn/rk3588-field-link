@@ -1,0 +1,7 @@
+{
+  "name": "rk3588-field-link",
+  "private": true,
+  "type": "module",
+  "version": "0.5.6",
+  "scripts": { "test": "node --test tests/*.test.js" }
+}
