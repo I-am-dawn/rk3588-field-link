@@ -24,15 +24,17 @@ function render(state) {
     ? `已连接：${state.deviceName}` : titles[state.phase];
   const busy = ['choosing','connecting','retiring','suspended'].includes(state.phase);
   const connected = state.phase === 'connected';
-  const options = [new Option('尚未选择', '')];
+  // Show the target even before permission exists. It is only a placeholder;
+  // the connect button remains disabled until a real device is selected.
+  const options = [new Option('L-F732', '')];
   options[0].disabled = true;
   for (const device of state.devices || []) options.push(new Option(device.label, device.key));
   picker.replaceChildren(...options);
   picker.value = state.selectedKey || '';
   picker.disabled = !supported || busy || connected || !state.devices?.length;
-  $('device-selection-note').textContent = state.devices?.length
+  $('device-selection-note').textContent = state.selectedKey
     ? '此列表显示已授权给这个网页的设备。'
-    : '尚未授权设备，请点“查找设备”。';
+    : '首次使用请点“查找设备”并授权；已授权可直接连接。';
   find.disabled = !supported || busy || connected;
   primary.disabled = !supported || busy || (!state.deviceName && !connected);
   $('primary-label').textContent = connected ? '断开' : state.phase === 'connecting' ? '正在连接…' : '连接';
