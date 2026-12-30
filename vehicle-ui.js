@@ -1,4 +1,8 @@
 const BRIGHTNESS_LABELS = ['关', '弱', '强'];
+const MOTION_INTERVAL_MS = 60;
+const OWNER = ['未知','空闲','手动','跟随','路线','导航','自动'];
+const REASON = ['正常','车辆状态未知或已过期','已驻车','故障锁存','急停锁存','网关限制运动','操作处理中','重启状态待确认'];
+const ACTION_RESULT = ['等待确认','处理中','已确认','失败','结果未知，请检查状态','请求被拒绝','已触发重启，结果待确认'];
 
 export class VehicleUI {
   constructor(getConnection) {
@@ -13,8 +17,16 @@ export class VehicleUI {
   }
   get connection() { return this.getConnection(); }
   get control() { return this.connection.control; }
+  diagnosticFresh() {
+    const v = this.view, d = v.diagnostic;
+    return Boolean(v.diagnosticMode === 'available' && d?.fresh && d.ageMs !== null &&
+      Number.isFinite(v.diagnosticAt) && performance.now() >= v.diagnosticAt &&
+      d.ageMs + (performance.now() - v.diagnosticAt) <= 1500);
+  }
   canDrive() {
-    return Boolean(this.view.status === 'ready' && this.view.state?.healthy && this.view.state.owns &&
+    return Boolean(this.view.status === 'ready' && (this.view.info?.capabilities & 1) &&
+      this.view.state?.healthy && this.view.state.owns &&
+      this.diagnosticFresh() && this.view.diagnostic.motionAllowed &&
       !document.hidden && this.connection.foreground && this.control?.available);
   }
   render(value) {
@@ -28,31 +40,48 @@ export class VehicleUI {
     }
     $('vehicle-controls').hidden = false;
     const state = value.state;
-    const enabled = Boolean(state?.healthy && state.owns && !document.hidden && this.connection.foreground);
+    const enabled = this.canDrive();
     const caps = value.info.capabilities;
     $('motion-controls').hidden = !(caps & 1);
-    $('power-controls').hidden = !(caps & 2);
     $('pwm-controls').hidden = !(caps & 4);
     $('joystick').setAttribute('aria-disabled', String(!enabled));
     $('speed-limit').disabled = !enabled || value.busy;
-    $('vehicle-stop').disabled = !state?.owns || !state?.token || document.hidden || !this.connection.foreground;
-    $('motion-state').textContent = state?.healthy
-      ? state.active
-        ? `请求速度：${state.v.toFixed(2)} m/s　转向：${state.w.toFixed(2)} rad/s`
-        : '当前无行驶请求'
+    $('vehicle-stop').disabled = !this.control?.available || document.hidden || !this.connection.foreground;
+    $('motion-state').textContent = state
+      ? `请求速度：v=${state.v.toFixed(2)} m/s　ω=${state.w.toFixed(2)} rad/s`
       : '请求速度：未知';
-    $('power-state').textContent = state?.powerPresent ? (state.powerOn ? '开启' : '关闭') : '未知';
-    $('power-action').textContent = state?.powerPresent ? (state.powerOn ? '关闭电源' : '开启电源') : '状态未知';
-    $('power-action').disabled = !enabled || value.busy || !state?.powerPresent;
-    const pwmReady = enabled && state.pwmPresent && state.pwmEnabled && state.pwmHz === 45 && state.level !== null;
-    $('brightness').disabled = !pwmReady || value.busy;
+    const d = value.diagnostic, fresh = this.diagnosticFresh();
+    $('vehicle-diagnostic').textContent = fresh
+      ? `控制：${OWNER[d.owner]} · ${REASON[d.reason]}${d.fault ? ` · 故障 0x${d.faultBits.toString(16).toUpperCase()}` : ''} · 底盘参考 v=${d.vRef.toFixed(2)} m/s ω=${d.wRef.toFixed(2)} rad/s`
+      : value.diagnosticMode === 'absent' ? '板端未提供驻车及故障状态，禁止行驶' : '车辆状态：未知或已过期';
+    const park = $('vehicle-park');
+    park.textContent = fresh && d.parked ? '解除停车（暂不可用）' : '停车';
+    park.classList.toggle('active', Boolean(fresh && d.parked));
+    park.disabled = !fresh || d.parked || d.managementBusy || value.busy || !state?.owns || document.hidden || !this.connection.foreground;
+    $('vehicle-fault-reset').disabled = !fresh || !d.fault || !d.parked || d.estop || d.managementBusy || state?.active !== false ||
+      value.busy || !state?.owns || document.hidden || !this.connection.foreground;
+    // Existing board services cannot safely revoke a delayed restart or unpark.
+    $('vehicle-restart').disabled = true;
+    $('vehicle-restart').title = '当前板端服务无法保证安全停稳，暂不可用';
+    const last = value.lastAction;
+    $('management-message').textContent = last
+      ? fresh && d.actionSeq === last.seq && d.actionOp === last.op
+        ? `操作${ACTION_RESULT[d.actionResult]}${d.actionResult === 2 && last.op === 6 ? '，请检查驻车状态' : ''}`
+        : '操作结果尚未确认'
+      : value.diagnosticMode === 'absent' ? '当前板端不支持驻车、清故障及重启控制'
+        : fresh && d.fault && !d.parked ? '清故障前请先停车驻车'
+        : '解除停车与重启暂不可用';
+    const pwmReady = Boolean(state?.owns && !document.hidden && this.connection.foreground &&
+      state.pwmPresent && state.pwmEnabled && state.pwmHz === 45 && state.level !== null &&
+      (fresh ? d.pwmReady : value.diagnosticMode === 'absent' && state.healthy));
+    $('brightness').disabled = !pwmReady || Boolean(value.busy);
     if (!this.brightnessGesture) {
       $('brightness-value').textContent = pwmReady ? BRIGHTNESS_LABELS[state.level] : '未知';
       $('brightness').setAttribute('aria-valuetext', pwmReady ? BRIGHTNESS_LABELS[state.level] : '未知');
       if (pwmReady) $('brightness').value = String(state.level);
     }
-    $('vehicle-message').textContent = value.message || (!state?.healthy ? '控制状态不可用' : !state.owns ? '其他客户端正在控制' : '');
-    if (!enabled && this.driving) void this.clearMovement(false);
+    $('vehicle-message').textContent = value.message || (!state?.healthy ? '当前不能行驶，请查看车辆状态' : !state.owns ? '其他客户端正在控制' : '');
+    if (!enabled && this.driving) void this.clearMovement(true);
   }
   connectionChanged(phase) {
     if (!['connected','suspended'].includes(phase)) {
@@ -71,7 +100,7 @@ export class VehicleUI {
   push() {
     if (!this.driving || !this.canDrive()) { void this.clearMovement(false); return; }
     if (this.control.busy) return;
-    const wait = 100 - (performance.now() - this.lastMotionStartedAt);
+    const wait = MOTION_INTERVAL_MS - (performance.now() - this.lastMotionStartedAt);
     if (wait > 0) { this.schedulePush(wait); return; }
     this.lastMotionStartedAt = performance.now();
     const generation = this.motionGeneration;
@@ -87,7 +116,7 @@ export class VehicleUI {
       if (!ok && this.driving && generation === this.motionGeneration &&
           (!control.available || !control.state?.healthy || !control.state.owns)) void this.clearMovement(false);
       if (ok && this.driving && generation === this.motionGeneration) {
-        this.schedulePush(Math.max(0, 100 - (performance.now() - this.lastMotionStartedAt)));
+        this.schedulePush(Math.max(0, MOTION_INTERVAL_MS - (performance.now() - this.lastMotionStartedAt)));
       }
     });
   }
@@ -98,13 +127,13 @@ export class VehicleUI {
   begin() {
     if (!this.canDrive()) return;
     this.driving = true; this.push();
-    if (!this.timer) this.timer = setInterval(() => this.push(), 100);
+    if (!this.timer) this.timer = setInterval(() => this.push(), MOTION_INTERVAL_MS);
   }
   movePointer(event) {
     if (!this.driving || this.pointer !== event.pointerId) return;
     event.preventDefault();
     const rect = this.$('joystick').getBoundingClientRect();
-    const radius = rect.width/2 - 26;
+    const radius = rect.width * .34;
     let dx = event.clientX - rect.left - rect.width/2;
     let dy = event.clientY - rect.top - rect.height/2;
     const length = Math.hypot(dx,dy);
@@ -154,10 +183,18 @@ export class VehicleUI {
     window.addEventListener('blur', () => { void this.clearMovement(true); });
     $('speed-limit').addEventListener('input', () => { $('speed-value').textContent = `${(Number($('speed-limit').value)/100).toFixed(2)} m/s`; });
     $('vehicle-stop').addEventListener('click', () => { void this.clearMovement(false); if (this.control?.available) void this.control.stop(); });
-    $('power-action').addEventListener('click', async () => {
-      const wanted = !this.view.state?.powerOn;
-      await this.clearMovement(true);
-      if (this.control?.available) void this.control.setPower(wanted);
+    $('vehicle-park').addEventListener('click', async () => {
+      if ($('vehicle-park').disabled || !this.diagnosticFresh()) return;
+      void this.clearMovement(false);
+      if (this.control?.available) await this.control.setPark(true);
+      void this.control?.refreshDiagnostic();
+    });
+    $('vehicle-fault-reset').addEventListener('click', async () => {
+      if ($('vehicle-fault-reset').disabled || !this.diagnosticFresh()) return;
+      if (!window.confirm('先驻车再清除故障，完成后仍保持驻车。确认继续？')) return;
+      void this.clearMovement(false);
+      if (this.control?.available) await this.control.clearFault();
+      void this.control?.refreshDiagnostic();
     });
     $('brightness').addEventListener('pointerdown', () => { this.brightnessGesture = true; });
     $('brightness').addEventListener('input', () => {
@@ -172,5 +209,12 @@ export class VehicleUI {
     });
     $('brightness').addEventListener('pointercancel', () => { this.brightnessGesture = false; this.render(this.view); });
     setInterval(() => { if (!this.driving && !document.hidden) void this.control?.refresh(); }, 1000);
+    setInterval(() => {
+      if (document.hidden || !this.control?.available) return;
+      if (!this.diagnosticFresh() && this.driving && this.view.diagnosticMode === 'available') {
+        void this.clearMovement(true);
+      }
+      void this.control.refreshDiagnostic?.();
+    }, 250);
   }
 }

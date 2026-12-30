@@ -2,7 +2,8 @@ export const SERVICE_UUID = '7d4c0001-6e5a-4d27-a6e3-4d2b7b0f3588';
 export const CONTROL_UUID = '7d4c0002-6e5a-4d27-a6e3-4d2b7b0f3588';
 export const STATE_UUID = '7d4c0003-6e5a-4d27-a6e3-4d2b7b0f3588';
 export const INFO_UUID = '7d4c0004-6e5a-4d27-a6e3-4d2b7b0f3588';
-export const OP = Object.freeze({ MOVE: 1, STOP: 2, POWER: 3, PWM: 4 });
+export const DIAGNOSTIC_UUID = '7d4c0006-6e5a-4d27-a6e3-4d2b7b0f3588';
+export const OP = Object.freeze({ MOVE: 1, STOP: 2, POWER: 3, PWM: 4, PARK: 5, FAULT_RESET: 6, RESTART: 7 });
 export const RESULT_MESSAGES = Object.freeze({
   2: '控制请求无效', 3: '板端控制服务不可用', 4: '其他客户端正在控制',
   5: '执行未确认，请重新读取状态', 6: '请求已过期，请重新操作',
@@ -48,6 +49,21 @@ export function decodeState(value) {
     pwmHz: v.getUint16(14, true), challenge: v.getUint32(16, true) });
 }
 
+export function decodeDiagnostic(value) {
+  const v = view(value), flags = v.getUint8(1);
+  const owner = v.getUint8(2), reason = v.getUint8(3), result = v.getUint8(16), action = v.getUint8(17);
+  if ((flags & 0x80) || owner > 6 || reason > 7 || result > 6 ||
+      (action && ![OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(action)) || v.getUint16(18, true)) {
+    throw new Error('车辆诊断状态格式无效');
+  }
+  const age = v.getUint16(12, true);
+  return Object.freeze({fresh:Boolean(flags & 1), parked:Boolean(flags & 2), fault:Boolean(flags & 4),
+    estop:Boolean(flags & 8), motionAllowed:Boolean(flags & 16), pwmReady:Boolean(flags & 32),
+    managementBusy:Boolean(flags & 64), owner, reason, faultBits:v.getUint32(4, true),
+    vRef:v.getInt16(8, true) / 1000, wRef:v.getInt16(10, true) / 1000,
+    ageMs:age === 65535 ? null : age, actionSeq:v.getUint16(14, true), actionResult:result, actionOp:action});
+}
+
 export function encodeCommand(op, state, payload = {}) {
   if (!state.owns || !state.token) throw new Error('其他客户端正在控制');
   const bytes = new Uint8Array(20);
@@ -69,13 +85,16 @@ export function encodeCommand(op, state, payload = {}) {
     v.setUint8(12, Number(payload.on));
   } else if (op === OP.PWM) {
     v.setUint8(12, integer(payload.level, 0, 2, '亮度档位'));
-  } else if (op !== OP.STOP) throw new Error('未知控制指令');
+  } else if (op === OP.PARK) {
+    if (typeof payload.on !== 'boolean') throw new Error('停车状态无效');
+    v.setUint8(12, Number(payload.on));
+  } else if (![OP.STOP, OP.FAULT_RESET, OP.RESTART].includes(op)) throw new Error('未知控制指令');
   return bytes;
 }
 
 export function confirmCommand(value, bytes, payload = {}) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if ((!value.healthy && v.getUint8(1) !== OP.STOP) || !value.owns || !value.hasResult || value.result !== 1 ||
+  if ((!value.healthy && v.getUint8(1) === OP.MOVE) || !value.owns || !value.hasResult || value.result !== 1 ||
       value.token !== v.getUint32(4, true) || value.seq !== v.getUint16(2, true)) return false;
   switch (v.getUint8(1)) {
     case OP.MOVE: return Math.abs(value.v - payload.v) <= .0011 && Math.abs(value.w - payload.w) <= .0011 &&
@@ -83,6 +102,10 @@ export function confirmCommand(value, bytes, payload = {}) {
     case OP.STOP: return value.v === 0 && value.w === 0 && !value.active;
     case OP.POWER: return value.powerPresent && value.powerOn === payload.on;
     case OP.PWM: return value.pwmPresent && value.pwmEnabled && value.pwmHz === 45 && value.level === payload.level;
+    // Result 1 for a management command is acceptance only. Completion is read separately.
+    case OP.PARK:
+    case OP.FAULT_RESET:
+    case OP.RESTART: return true;
     default: return false;
   }
 }

@@ -1,5 +1,5 @@
-import { SERVICE_UUID, CONTROL_UUID, STATE_UUID, INFO_UUID, OP,
-  decodeInfo, decodeState, encodeCommand, confirmCommand, RESULT_MESSAGES } from './protocol.js';
+import { SERVICE_UUID, CONTROL_UUID, STATE_UUID, INFO_UUID, DIAGNOSTIC_UUID, OP,
+  decodeInfo, decodeState, decodeDiagnostic, encodeCommand, confirmCommand, RESULT_MESSAGES } from './protocol.js';
 
 export class VehicleControl {
   constructor({ server, valid = () => true, onChange = () => {}, onFatal = () => {}, onProgress = () => {}, timeoutMs = 3000,
@@ -8,9 +8,12 @@ export class VehicleControl {
     this.closed = false; this.busy = false; this.foreground = true; this.stopRequested = false;
     this.pendingOperation = null;
     this.info = null; this.state = null; this.message = ''; this.moving = false;
+    this.diagnostic = null; this.diagnosticAt = null; this.diagnosticMode = 'pending';
+    this.lastAction = null;
   }
   get available() { return !this.closed && this.valid(); }
-  emit() { if (this.available) this.onChange({ info:this.info, state:this.state, busy:this.busy, message:this.message }); }
+  emit() { if (this.available) this.onChange({ info:this.info, state:this.state, busy:this.busy, message:this.message,
+    diagnostic:this.diagnostic, diagnosticMode:this.diagnosticMode, diagnosticAt:this.diagnosticAt, lastAction:this.lastAction }); }
   async operation(action, timeoutMs = this.timeoutMs) {
     if (!this.available) throw new Error('蓝牙连接已断开');
     let timer;
@@ -45,6 +48,17 @@ export class VehicleControl {
     if (typeof this.commandCharacteristic.writeValueWithResponse !== 'function') throw new Error('浏览器不支持可靠蓝牙写入，请更新 Google Chrome');
     this.onProgress('请完成系统蓝牙配对或授权');
     if (!await this.refresh({initial:true})) throw this.lastError || new Error('无法读取板端控制状态');
+    try {
+      this.diagnosticCharacteristic = await this.operation(() => service.getCharacteristic(DIAGNOSTIC_UUID));
+      this.diagnosticMode = 'available';
+      await this.refreshDiagnostic();
+    } catch (error) {
+      if (!this.available) throw error;
+      // A legacy board has no diagnostic characteristic. Do not infer any
+      // management capability or manufacture park/fault state.
+      this.diagnosticMode = error?.name === 'NotFoundError' || error?.message === 'unknown characteristic' ? 'absent' : 'error';
+      this.diagnostic = null; this.diagnosticAt = null;
+    }
     return this;
   }
   async read(timeoutMs) {
@@ -59,6 +73,23 @@ export class VehicleControl {
     try { await this.read(initial ? 30000 : this.timeoutMs); this.message = this.state.result === 4 ? RESULT_MESSAGES[4] : ''; return true; }
     catch (error) { this.state = null; this.lastError = error; this.message = error.message; return false; }
     finally { this.busy = false; this.emit(); this.drainStop(); }
+  }
+  async refreshDiagnostic() {
+    if (!this.available || this.busy || !this.foreground || !this.diagnosticCharacteristic) return false;
+    this.busy = true;
+    try {
+      await this.readDiagnostic();
+      return true;
+    } catch (error) {
+      this.diagnostic = null; this.diagnosticAt = null; this.diagnosticMode = 'error';
+      this.message = error.message || '车辆状态读取失败';
+      return false;
+    } finally { this.busy = false; this.emit(); this.drainStop(); }
+  }
+  async readDiagnostic() {
+    const raw = await this.operation(() => this.diagnosticCharacteristic.readValue());
+    this.diagnostic = decodeDiagnostic(raw); this.diagnosticAt = this.now();
+    this.diagnosticMode = 'available';
   }
   async send(op, payload = {}) {
     if (!this.available || (op !== OP.STOP && !this.foreground)) return false;
@@ -76,7 +107,11 @@ export class VehicleControl {
         this.now() - this.readAt >= 0 && this.now() - this.readAt <= 80;
       const state = reusable ? this.state : await this.read();
       if (this.stopRequested && op === OP.MOVE) return false;
-      if (op !== OP.STOP && !state.healthy) throw new Error('板端状态不可用，请稍后重试');
+      if (op === OP.MOVE && !state.healthy) throw new Error('板端状态不可用，请稍后重试');
+      if (op === OP.PWM && !(state.pwmPresent && state.pwmEnabled && state.pwmHz === 45 && state.level !== null))
+        throw new Error('灯光状态不可用');
+      if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op) && this.diagnosticMode !== 'available')
+        throw new Error('板端未提供此功能');
       if (!state.owns || !state.token) throw new Error(RESULT_MESSAGES[4]);
       let bytes, sentPayload;
       const sent = await this.operation(async () => {
@@ -95,7 +130,20 @@ export class VehicleControl {
       else if (op === OP.STOP || op === OP.POWER) this.moving = false;
       const actual = await this.read();
       if (!confirmCommand(actual, bytes, sentPayload)) throw new Error(RESULT_MESSAGES[actual.result] || '当前状态与请求不一致，请重新读取');
-      this.message = op === OP.MOVE ? '' : '设置已确认';
+      // The joystick can remain continuously busy; refresh diagnostics inside
+      // the same serialized GATT transaction so the safety status cannot starve.
+      if (op === OP.MOVE && !this.stopRequested && this.diagnosticCharacteristic &&
+          (this.diagnosticAt === null || this.now() - this.diagnosticAt >= 250)) {
+        try { await this.readDiagnostic(); }
+        catch (error) {
+          this.diagnostic = null; this.diagnosticAt = null; this.diagnosticMode = 'error';
+          throw error;
+        }
+      }
+      if ([OP.PARK, OP.FAULT_RESET, OP.RESTART].includes(op))
+        this.lastAction = {op, seq:new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(2,true)};
+      this.message = op === OP.MOVE ? '' : this.lastAction?.seq === actual.seq && this.lastAction?.op === op
+        ? '请求已发送，等待板端确认' : '设置已确认';
       return true;
     } catch (error) {
       this.message = error.message;
@@ -118,6 +166,10 @@ export class VehicleControl {
   stop() { this.moving = false; return this.send(OP.STOP); }
   setPower(on) { return this.send(OP.POWER, {on}); }
   setLevel(level) { return this.send(OP.PWM, {level}); }
+  setPark(on) { return this.send(OP.PARK, {on}); }
+  clearFault() { return this.send(OP.FAULT_RESET); }
+  restart() { return this.send(OP.RESTART); }
   setForeground(visible) { this.foreground = visible; }
-  close() { this.closed = true; this.stopRequested = false; this.moving = false; this.state = null; }
+  close() { this.closed = true; this.stopRequested = false; this.moving = false; this.state = null;
+    this.diagnostic = null; this.diagnosticAt = null; }
 }
